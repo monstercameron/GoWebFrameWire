@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/fwerr"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 	"github.com/monstercameron/GoWebFrameWire/identity"
@@ -35,6 +36,7 @@ type procedure struct {
 	install     func(*rpc.Binding) http.Handler
 	form        http.Handler
 	early       bool
+	stream      bool
 	op          identity.Operation
 	public      bool
 }
@@ -156,7 +158,7 @@ func BindAdmission[In, Out any](s *Server, proc Unary[In, Out]) (func(context.Co
 		if ctx == nil || run == nil {
 			return errors.New("wire: admission requires a context and callback")
 		}
-		if rpc.IsSSR(ctx) {
+		if readOnly(ctx) {
 			if _, action := proc.(*rpc.ActionDef[In, Out]); action {
 				return identity.Deny("").Err()
 			}
@@ -203,6 +205,33 @@ func (c *config) register(name string, check Admission, public, early bool, inst
 // Binding returns the activated Werks binding, or nil without WithRegistry.
 // Pass the binding to rpc.Invoke. Treat its dispatch registry as read-only.
 func (s *Server) Binding() *rpc.Binding { return s.cfg.binding }
+
+// SSROptions connects app.New to this server's active RPC binding. Install
+// these options before application setup hooks. Render calls are read-only,
+// including HEAD and deferred chunks. Without a registry it returns nil.
+func (s *Server) SSROptions() []app.Option {
+	if s == nil || s.Binding() == nil {
+		return nil
+	}
+	b := s.Binding()
+	return []app.Option{
+		app.WithRPC(b.RPCRegistry()),
+		app.WithSetup(func(ctx context.Context) context.Context {
+			// Werks v1.14.2 installs the registry without its binding and
+			// marks only GET as SSR. Restore the binding in read-only mode.
+			// Identity and peer are already on ctx. Never copy credentials.
+			r := &http.Request{Method: http.MethodGet, Header: make(http.Header)}
+			r.Header.Set(app.HeaderFWRequestID, app.RequestIDFromContext(ctx))
+			return rpc.WithSSRDispatch(ctx, b, r)
+		}),
+	}
+}
+
+type readOnlyKey struct{}
+
+func readOnly(ctx context.Context) bool {
+	return rpc.IsSSR(ctx) || ctx.Value(readOnlyKey{}) == true
+}
 
 func (s *Server) activate() (err error) {
 	if s.cfg.contract == nil {
@@ -303,6 +332,9 @@ func (s *Server) dispatch(next rpc.HandlerFunc) rpc.HandlerFunc {
 		if !ok {
 			return nil, s.statusError(ctx, identity.Unavailable().Err())
 		}
+		if call.Kind == rpc.KindAction && readOnly(ctx) {
+			return nil, s.statusError(ctx, identity.Deny("").Err())
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -318,7 +350,12 @@ func (s *Server) dispatch(next rpc.HandlerFunc) rpc.HandlerFunc {
 		}
 		if p.public {
 			ctx = s.bind(ctx, identity.Principal{}, identity.Unauthenticated().Err(), false)
-			return next(ctx, call, in)
+			admitted, release, err := s.acquire(ctx, p.op)
+			if err != nil {
+				return nil, s.statusError(ctx, err)
+			}
+			defer release()
+			return next(admitted, call, in)
 		}
 		auth, _ := ctx.Value(authenticationKey{}).(*authentication)
 		route, _ := ctx.Value(admissionKey{}).(*routeAdmission)

@@ -118,9 +118,15 @@ func New(opts ...Option) (*Server, error) {
 	if (c.bridge != nil || c.delegator != nil || len(c.operations) != 0) && c.provider == nil {
 		return nil, errors.New("wire: protected operations require an authenticator")
 	}
-	for op := range c.limits {
-		if c.operations[op] == nil {
+	for op, limits := range c.limits {
+		if c.operations[op] != nil {
+			continue
+		}
+		if !c.procedures[op.Name()].public {
 			return nil, errors.New("wire: limits require a declared operation")
+		}
+		if err := limits.validatePublic(c.audience); err != nil {
+			return nil, err
 		}
 	}
 	s := &Server{
@@ -163,6 +169,11 @@ func (s *Server) Wrap(next http.Handler) http.Handler {
 	cookieHandler := boundary.CookieProtection(next)
 	var dispatch http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := s.requestIdentity(r.Context(), r.Header)
+		// Guard local actions even if a renderer omits SSROptions or
+		// replaces the Werks SSR marker while resolving a HEAD request.
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			ctx = context.WithValue(ctx, readOnlyKey{}, true)
+		}
 		if s.verified(ctx) {
 			access.Private(w)
 			// Werks HTTP dispatch can be mounted without Protect. Enforce

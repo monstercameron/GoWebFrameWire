@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,7 +27,7 @@ const (
 	PerTenant
 	// PerSubject keys limits by tenant, issuer and verified subject.
 	PerSubject
-	// PerAgent keys limits by tenant, issuer and verified client ID.
+	// PerAgent extends the verified subject key with the client ID.
 	PerAgent
 )
 
@@ -56,6 +57,23 @@ type limitConfig struct {
 
 // LimitOption configures admission limits for one operation.
 type LimitOption func(*limitConfig) error
+
+func (l limitConfig) validatePublic(audience string) error {
+	if len(l.rates)+len(l.quotas) > 0 && audience == "" {
+		return errors.New("wire: public caller limits require an application audience")
+	}
+	for _, rule := range l.rates {
+		if rule.scope != PerClient {
+			return errors.New("wire: public rate limits require PerClient")
+		}
+	}
+	for _, rule := range l.quotas {
+		if rule.scope != PerClient {
+			return errors.New("wire: public quotas require PerClient")
+		}
+	}
+	return nil
+}
 
 // WithLimits attaches rate, shared quota, concurrency and timeout policies to
 // one declared operation. The operation must be non-zero and must not already
@@ -105,7 +123,7 @@ func WithRate(scope Scope, limiter *rpc.RateLimiter) LimitOption {
 // WithQuota applies a shared atomic quota at the selected verified scope.
 func WithQuota(scope Scope, provider Quota) LimitOption {
 	return func(l *limitConfig) error {
-		if !validScope(scope) || provider == nil {
+		if !validScope(scope) || nilQuota(provider) {
 			return errors.New("wire: quota requires a valid scope and provider")
 		}
 		for _, rule := range l.quotas {
@@ -116,6 +134,18 @@ func WithQuota(scope Scope, provider Quota) LimitOption {
 		l.quotas = append(l.quotas, scopedQuota{scope: scope, provider: provider})
 		return nil
 	}
+}
+
+// A typed nil provider inside a Quota interface must fail at construction.
+func nilQuota(q Quota) bool {
+	v := reflect.ValueOf(q)
+	switch v.Kind() {
+	case reflect.Invalid:
+		return true
+	case reflect.Pointer, reflect.Func, reflect.Map, reflect.Chan, reflect.Slice:
+		return v.IsNil()
+	}
+	return false
 }
 
 // WithConcurrency bounds simultaneous admitted work for this operation.
@@ -175,7 +205,7 @@ func (s *Server) acquire(ctx context.Context, op identity.Operation) (context.Co
 	if ctx == nil {
 		return nil, nil, errors.New("wire: missing request context")
 	}
-	if s.cfg.audience == "" {
+	if len(limits.rates)+len(limits.quotas) > 0 && s.cfg.audience == "" {
 		return nil, nil, admissionLimitError{status: http.StatusServiceUnavailable, msg: "request limits unavailable"}
 	}
 	budgetCtx := ctx
@@ -230,22 +260,28 @@ func (s *Server) acquire(ctx context.Context, op identity.Operation) (context.Co
 		keys[scope] = key
 		return key, nil
 	}
+	// A missing agent ID must not consume the tenant's last token.
 	for _, rule := range limits.rates {
-		key, err := keyFor(rule.scope)
-		if err != nil {
+		if _, err := keyFor(rule.scope); err != nil {
 			return fail(admissionLimitError{status: http.StatusServiceUnavailable, msg: "request limits unavailable"})
 		}
-		allowed, retryAfter := rule.limiter.Allow(key)
+	}
+	for _, rule := range limits.quotas {
+		if _, err := keyFor(rule.scope); err != nil {
+			return fail(admissionLimitError{status: http.StatusServiceUnavailable, msg: "request limits unavailable"})
+		}
+	}
+	for _, rule := range limits.rates {
+		allowed, retryAfter := rule.limiter.Allow(keys[rule.scope])
 		if !allowed {
 			return fail(admissionLimitError{status: http.StatusTooManyRequests, msg: "request rate exceeded", retry: retryAfter})
 		}
 	}
 	for _, rule := range limits.quotas {
-		key, err := keyFor(rule.scope)
-		if err != nil {
-			return fail(admissionLimitError{status: http.StatusServiceUnavailable, msg: "request limits unavailable"})
+		allowed, retryAfter, err := rule.provider.Allow(budgetCtx, keys[rule.scope])
+		if budgetErr := budgetCtx.Err(); budgetErr != nil {
+			return fail(budgetErr)
 		}
-		allowed, retryAfter, err := rule.provider.Allow(budgetCtx, key)
 		if err != nil {
 			return fail(admissionLimitError{status: http.StatusServiceUnavailable, msg: "request quota unavailable"})
 		}
@@ -273,6 +309,10 @@ func (s *Server) acquire(ctx context.Context, op identity.Operation) (context.Co
 			}
 			cancel()
 		})
+	}
+	if err := budgetCtx.Err(); err != nil {
+		release()
+		return nil, nil, err
 	}
 	return budgetCtx, release, nil
 }

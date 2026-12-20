@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-draft.37
+
+- Bind Werks render queries through `Server.SSROptions` and reject RPC actions from GET, HEAD and deferred renders.
+- Apply client limits to public procedures, validate dimensions before debiting quota and separate stream admission time from subscription lifetime.
+- Exercise multipart spooling limits and cleanup, shared capacity, single-debit dispatch and stream deadlines.
+
 ## 0.1.0-draft.36
 
 - Add ordered PostgreSQL claims and a trace-linked feed summary worker with graceful drain and crash recovery. Drain old summary jobs before changing the example payload format.

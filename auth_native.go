@@ -200,7 +200,20 @@ func (s *Server) admit(ctx context.Context, op identity.Operation) (context.Cont
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := s.cfg.operations[op](ctx, p).Err(); err != nil {
+	// A stream's setup budget covers policy and queueing. The admitted
+	// subscription retains its parent cancellation and credential expiry.
+	parent := ctx
+	stream := s.cfg.procedures[op.Name()].stream
+	if timeout := s.cfg.limits[op].timeout; stream && timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	outcome := s.cfg.operations[op](ctx, p)
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if err := outcome.Err(); err != nil {
 		return nil, nil, err
 	}
 	ctx, release, err := s.acquire(ctx, op)
@@ -214,6 +227,9 @@ func (s *Server) admit(ctx context.Context, op identity.Operation) (context.Cont
 	if err := ctx.Err(); err != nil {
 		release()
 		return nil, nil, err
+	}
+	if stream {
+		return parent, release, nil
 	}
 	return ctx, release, nil
 }
