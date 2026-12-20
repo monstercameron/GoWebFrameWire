@@ -251,6 +251,34 @@ func TestProtectRejectsBeforeReadingBodyAndMapsAdmission(t *testing.T) {
 	}
 }
 
+func TestOperationAdmissionRejectsMissingDuplicateAndUnknownRules(t *testing.T) {
+	op, err := identity.NewOperation("posts.read")
+	if err != nil {
+		t.Fatal(err)
+	}
+	allow := func(context.Context, identity.Principal) identity.Outcome { return identity.Allow() }
+	if _, err := wire.New(wire.WithOperation(op, nil)); err == nil {
+		t.Fatal("New with a missing admission check succeeded")
+	}
+	if _, err := wire.New(wire.WithOperation(op, allow), wire.WithOperation(op, allow)); err == nil {
+		t.Fatal("New with duplicate operation checks succeeded")
+	}
+	server, err := wire.New(
+		wire.WithAuthenticator("web-app", &authResult{principal: authPrincipal(), outcome: identity.Allow()}),
+		wire.WithOperation(op, allow),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown, err := identity.NewOperation("posts.unknown")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.Protect(unknown, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})); err == nil {
+		t.Fatal("Protect accepted an unknown operation")
+	}
+}
+
 func TestProtectMapsAuthenticationFailuresBeforeReadingBody(t *testing.T) {
 	op, err := identity.NewOperation("posts.update")
 	if err != nil {
