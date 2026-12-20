@@ -48,7 +48,9 @@ jobs:
           WIRE_POSTGRES_DSN: postgres://wire:wire_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/wire_test?sslmode=disable
           WIRE_MYSQL_DSN: wire:wire_ci@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/wire_test
           WIRE_TEST_MIGRATIONS: '1'
-        run: go -C providers/sql test -count=1 -timeout=120s -v ./...
+        run: |
+          go -C providers/sql test -count=1 -timeout=120s -v ./...
+          go -C providers/sql/mcpfeed test -race -count=1 -timeout=120s -v ./...
   modules:
     runs-on: ubuntu-latest
     env:

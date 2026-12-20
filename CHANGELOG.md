@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-draft.29
+
+- Exercise delegated MCP posting across two Wire servers and independent PostgreSQL pools, including human confirmation, lost responses and revoked replay.
+
 ## 0.1.0-draft.28
 
 - Add opt-in MCP actions with typed projections, protected admission on each round trip and URL-based human review. Bind PostgreSQL feed approvals to the exact resource audience and verified grant.
