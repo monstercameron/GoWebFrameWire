@@ -40,6 +40,14 @@ Install `pggrant.Schema` and `pgapproval.Schema` separately. A grant has one liv
 
 See the [two-pool transaction test](pgapproval/replay_test.go). The HTTP review page and MCP transport remain separate work.
 
+## PostgreSQL outbox and job queue
+
+Apply `pgevent.HeadSchema` before `pgevent.EventSchema`, then `pgjob.Schema` and `pgjob.DueIndex`. Keep the same search path on every connection. Each statement is a separate migration. Give `Topic.Publish` and `Queue.Enqueue` the same transaction as the business write. Lock business rows first, then publish streams in ascending order. On any error roll back the whole transaction. An event ID and sequence are provisional until commit.
+
+Use `Subscribe` with a durable cursor per reader. Save a cursor only after successful processing and deduplicate by event ID. A dedicated pgx connection can receive empty wake-up hints from `Listen`. Cancel its context, wait for the channels to close and close the connection on shutdown. Polling covers lost notifications. Each page holds up to 32 events of at most 1 MiB of JSON each. Size decoded values and concurrent reads separately. Use `Topic.Prune` in bounded transactions, and preserve head rows. On `ErrGap` reauthorize and read a fresh snapshot and `Topic.Head` in the same REPEATABLE READ transaction.
+
+Workers claim across the entire queue. Use a separate schema for independent trust domains. Use one stable scope, key and original schedule per occurrence. Keep worker retry settings consistent. Renew a live lease before expiry and pass its generation to `Ack` or `Fail`. Stop work on `ErrLeaseLost`. A crashed worker can leave a completed external effect without an acknowledgement. Use a stable downstream idempotency key and reconcile uncertain outcomes before retry. `Stop` marks a terminal failure. The queue records fixed failure categories, and hosts own worker cancellation, recurrence, retention and any required per-feed ordering.
+
 ## Verification
 
 Run `go test -count=1 ./...` here for local tests including real SQLite files. The [database CI job](../../.github/workflows/root.yml) supplies disposable PostgreSQL 17 and MySQL 8.4 instances, sets `WIRE_POSTGRES_DSN` and `WIRE_MYSQL_DSN`, and enables `WIRE_TEST_MIGRATIONS=1`. Use only clean, disposable databases. Tests create tables, terminate their own transaction connections and deliberately leave a failed MySQL migration for inspection. Discard those databases after the run.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-draft.20
+
+- Append ordered events and scheduled jobs in the application transaction. Add bounded retention, LISTEN wake-ups with polling fallback, worker leases and fenced job completion.
+
 ## 0.1.0-draft.19
 
 - Add PostgreSQL grant revisions, transactional grant checks and single-use approvals bound to the exact reviewed input. Exercise rollback and authorized replay across independent pools.
