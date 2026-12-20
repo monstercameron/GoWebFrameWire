@@ -25,6 +25,8 @@ Use `@main` for the latest merged development APIs. The native server wraps `htt
 
 The optional [MCP adapter](mcp/README.md) exposes selected Werks queries and actions through stateless Streamable HTTP. Actions require an independent human review page and application callbacks that check durable approval and commit the write safely.
 
+The [draft stream](draft/stream.go) delivers typed suggestions with backpressure and cancellation. The [feed editor example](examples/draftreview/) stages validated results for review and groups approved edits into one Werks undo command. Publishing requires a separate confirmation.
+
 For server-rendered pages, see [plain forms, htmx and HTMLeX](docs/html-fragments.md). The optional adapters use Werks nodes. A [tested example](fragment/submit_native_test.go) dispatches all three representations to one protected action.
 
 ## Stream access and rolling deploys on main
