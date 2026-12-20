@@ -240,6 +240,14 @@ func TestChainServeMuxGroupsKeepMiddlewareIndependent(t *testing.T) {
 }
 
 func TestChainStreamingBackpressureWithBoundedTCPBuffers(t *testing.T) {
+	// A sub-segment receive window forces repeated TCP window probes on
+	// Linux. Bound both sockets well below the payload while still allowing
+	// multiple loopback segments to make progress once reads resume.
+	const (
+		socketBytes = 128 << 10
+		chunkBytes  = 64 << 10
+		chunks      = 256
+	)
 	writeDone := make(chan struct{})
 	started := make(chan struct{})
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -252,12 +260,14 @@ func TestChainStreamingBackpressureWithBoundedTCPBuffers(t *testing.T) {
 			close(started)
 			controller := http.NewResponseController(w)
 			w.Header().Set("Content-Type", "application/octet-stream")
-			chunk := strings.Repeat("x", 64<<10)
-			for i := 0; i < 256; i++ {
+			chunk := strings.Repeat("x", chunkBytes)
+			for i := 0; i < chunks; i++ {
 				if _, err := io.WriteString(w, chunk); err != nil {
+					t.Errorf("write chunk %d: %v", i, err)
 					return
 				}
 				if err := controller.Flush(); err != nil {
+					t.Errorf("flush chunk %d: %v", i, err)
 					return
 				}
 			}
@@ -265,7 +275,7 @@ func TestChainStreamingBackpressureWithBoundedTCPBuffers(t *testing.T) {
 		}), responseControllerMiddleware),
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
 			if tcp, ok := conn.(*net.TCPConn); ok {
-				if err := tcp.SetWriteBuffer(1024); err != nil {
+				if err := tcp.SetWriteBuffer(socketBytes); err != nil {
 					t.Errorf("SetWriteBuffer() error = %v", err)
 				}
 			}
@@ -292,7 +302,7 @@ func TestChainStreamingBackpressureWithBoundedTCPBuffers(t *testing.T) {
 	}
 	defer conn.Close()
 	if tcp, ok := conn.(*net.TCPConn); ok {
-		if err := tcp.SetReadBuffer(1024); err != nil {
+		if err := tcp.SetReadBuffer(socketBytes); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -310,19 +320,13 @@ func TestChainStreamingBackpressureWithBoundedTCPBuffers(t *testing.T) {
 		t.Fatal("stream writer completed before the unread client drained the bounded TCP buffers")
 	case <-time.After(100 * time.Millisecond):
 	}
-	// Drain the response body and verify that the blocked writer resumes.
-	readDone := make(chan error, 1)
-	go func() {
-		_, err := io.Copy(io.Discard, resp.Body)
-		readDone <- err
-	}()
-	awaitSignal(t, writeDone, "stream writer after client drain")
-	select {
-	case err := <-readDone:
-		if err != nil {
-			t.Errorf("drain response: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out draining response")
+	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
 	}
+	defer resp.Body.Close()
+	n, err := io.Copy(io.Discard, resp.Body)
+	if err != nil || n != chunks*chunkBytes {
+		t.Fatalf("drain got %d bytes, %v, want %d bytes, nil", n, err, chunks*chunkBytes)
+	}
+	awaitSignal(t, writeDone, "stream writer after client drain")
 }
