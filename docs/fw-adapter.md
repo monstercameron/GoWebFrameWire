@@ -1,12 +1,12 @@
 # Wire adapter for fw
 
-The [adapter](../providers/sql/cmd/fw-wire/main.go) runs once per request. Build it with Go 1.28rc1 from a reviewed Wire checkout. From the repository root, with `GOWORK=off`, run
+The [adapter](../providers/sql/cmd/fw-wire/main.go) runs once per request. Werks v1.15.0 calls this versioned boundary for `fw check --wire`, `fw serve`, `fw status` and `fw migrate plan|apply` ([Werks PR #123](https://github.com/monstercameron/GoWebFrameWerks/pull/123)). Build it with Go 1.28rc1 from a reviewed Wire checkout. From the repository root, with `GOWORK=off`, run
 
 ```sh
 go -C providers/sql install ./cmd/fw-wire
 ```
 
-Set `FW_WIRE_ADAPTER` to the absolute path of the installed executable for a compatible Werks CLI. Use a trusted location outside the application checkout. No project file should select the executable or the status destination. The Werks integration is tracked in [Werks #95](https://github.com/monstercameron/GoWebFrameWerks/issues/95).
+Set `FW_WIRE_ADAPTER` to the absolute path of the installed executable for Werks v1.15.0 or a compatible CLI. Use a trusted location outside the application checkout. No project file should select the executable or the status destination. Werks #95 tracks the separate feed generator and exact-version consumer checks; its validation and adapter-boundary prerequisite is delivered in v1.15.0.
 
 ## Version 1
 

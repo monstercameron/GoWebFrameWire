@@ -23,7 +23,7 @@ Import `wire "github.com/monstercameron/GoWebFrameWire"`. The first published pr
 
 Use `@main` for the latest merged development APIs. The native server wraps `http.Handler` and supports graceful drain, protected routes, scoped identities, Werks session cookies and dependency probes. See the [server example](example_native_test.go) and [tested upstream contracts](docs/upstream-fixtures.md). These APIs can change before v1.
 
-The [fw adapter](docs/fw-adapter.md) validates application settings, reads protected HTTPS status and plans or applies reviewed SQL migrations. It builds separately so the Werks CLI and Wire root stay independent of the database drivers. The Werks command integration is tracked in [#59](https://github.com/monstercameron/GoWebFrameWire/issues/59).
+The [fw adapter](docs/fw-adapter.md) validates application settings, reads protected HTTPS status and plans or applies reviewed SQL migrations. It builds separately so the Werks CLI and Wire root stay independent of the database drivers. Werks v1.15.0 integrates it through `fw check --wire`, `fw serve`, `fw status` and `fw migrate plan|apply` ([Werks PR #123](https://github.com/monstercameron/GoWebFrameWerks/pull/123)).
 
 The optional [MCP adapter](mcp/README.md) exposes selected Werks queries and actions through stateless Streamable HTTP. Actions require an independent human review page and application callbacks that check durable approval and commit the write safely.
 
@@ -57,7 +57,7 @@ Use [`dependency.Do`](dependency/retry.go) only at the initiating dependency cal
 
 Use [`config.Inspect`](config/report.go) with an application JSON reader and `config.Overrides`. Use the returned configuration only at startup. Pass `cfg.DrainDelay` to `wire.WithDrainDelay` and resolve secrets separately with `config.NewResolver`. Serialize only the returned report for diagnostics. It identifies the delay source, counts unresolved secret references and flags policies that still require runtime validation. The check never resolves credentials, opens a listener or applies migrations.
 
-The [Wire CLI work](https://github.com/monstercameron/GoWebFrameWire/issues/59) also includes a scoped HTTPS status client and offline migration planning. The Werks command integration is pending.
+The Wire CLI adapter also includes a scoped HTTPS status client and offline migration planning. The Werks v1.15.0 command integration is described in the [adapter guide](docs/fw-adapter.md).
 
 ## Operator monitoring on main
 
