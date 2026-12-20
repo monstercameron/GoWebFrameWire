@@ -688,16 +688,30 @@ Check current access in the transaction even on replay. For new delegated work v
 
 ## Test support
 
-Package wiretest. Provide isolated fixtures for the real admission path, deterministic identity outcomes, typed records and bounded cache behavior. Use testing/synctest for time and testing.TB cleanup for owned resources.
+Package wiretest provides isolated fixtures for the real admission path,
+deterministic identity outcomes, scoped typed records and bounded cache
+behavior. The caller's token and audience are checked before Wire admission;
+`Invoke` dispatches through the sealed Werks binding and registered procedure
+policy. Use `testing/synctest` for expiry and `testing.TB` cleanup for owned
+servers.
 
 ```go
-func Authenticator(p identity.Principal, result identity.Outcome) identity.Authenticator
-func Reader[T any](records map[string]T) store.Reader[T]
-func Cache[T any](t testing.TB, capacity int) *cache.Cache[T]
+type Caller struct {
+    User identity.Principal
+    Token string
+    Outcome identity.Outcome
+}
+func New(t testing.TB, opts ...wire.Option) *wire.Server
 func Invoke[In, Out any](ctx context.Context, s *wire.Server, proc rpc.Unary[In, Out], in In) (Out, error)
+func NewMemoryReader[T any](records []ReaderRecord[T], maxPage int) (*MemoryReader[T], error)
 ```
 
-The fixture Authenticator checks the requested audience against the fixture principal before returning allow. Invoke uses the bound registry and the same authentication and policy chain as an app call. Include fixtures for denial, an unavailable provider and cancellation. Use real databases and connections for transaction and transport guarantees.
+`Caller` supports explicit allow, deny, unavailable and unauthenticated
+outcomes. `MemoryReader` provides stable, bounded pages scoped by tenant and
+principal. It does not model SQL durability. The examples and tests cover
+parallel servers, wrong audiences, cancellation, expiry, setup failure,
+foreign procedure descriptors, policy denial and bounded cache isolation. Use real
+databases and connections for transaction and transport guarantees.
 
 ## File storage
 
