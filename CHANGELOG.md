@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-draft.4
+
+- Added a native HTTP server, graceful draining, Werks probes, bounded diagnostics and strict configuration.
+- Added credential and session adapters, operation and resource checks, admission limits and safe public errors.
+- Added scoped SQL reads, signed pagination, a process-local typed cache and HTTP compression helpers.
+- Pinned Werks v1.13.1 and added isolated native gRPC, ingress and Widgets compatibility fixtures.
+- Added a clean public installation check and module discovery for CI.
+
 ## 0.1.0-draft.3
 
 - Added `wire.Chain`, an HTTP example and tests for middleware order and short-circuiting.

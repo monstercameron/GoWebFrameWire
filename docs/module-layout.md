@@ -6,10 +6,10 @@ The root module is the small, portable Wire library:
 github.com/monstercameron/GoWebFrameWire
 ```
 
-It targets Go 1.28 and currently contains standard-library HTTP middleware
-helpers. Keep this module free of third-party requirements. An application
-that needs only `wire.Chain` should not download provider, site or CLI
-dependencies.
+It targets Go 1.28. The root uses the standard library and the published
+GoWebFrameWerks v1.13.1 module for first-party contracts. The native server
+imports Werks' handler, RPC and identity APIs. The portable HTTP chain uses
+only `net/http`. Keep third-party drivers, site tools and gRPC peers isolated.
 
 The reference site remains a separate nested module at
 `github.com/monstercameron/GoWebFrameWire/site`. Its Go 1.25 toolchain and
@@ -56,17 +56,16 @@ consumer dependency.
 
 ## Clean consumer evidence
 
-On Windows ARM64, Go 1.28rc1 resolved the first pushed root revision as
-`v0.0.0-20261220110236-5a6c627824f2`. A standalone module with no replacement
-directives verified this dependency and passed the external tests and example.
-This checks the HTTP helper only. Repeat with the candidate revision for each
-release. From a fresh empty directory, copy `chain_test.go` from that revision
-and run the following commands.
+On Windows ARM64 with Go 1.28rc1 and an empty module cache, bare `go get`
+selected `v0.1.0-draft.3` via the default proxy. A consumer ran `wire.Chain`,
+verified its response header and returned HTTP 204. CI repeats the public
+installation in an external module. For the same test, copy `chain_test.go`
+to a fresh directory and run the following commands.
 
 ```sh
 export GOWORK=off
 go mod init example.com/consumer
-go get github.com/monstercameron/GoWebFrameWire@v0.0.0-20261220110236-5a6c627824f2
+go get github.com/monstercameron/GoWebFrameWire
 go mod tidy
 go mod verify
 go list -m all

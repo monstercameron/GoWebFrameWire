@@ -7,33 +7,47 @@
 
 GoWebFrameWire is the server integration layer proposed for [GoWebFrameWerks](https://github.com/monstercameron/GoWebFrameWerks) on **Go 1.28**. The [v1.0 acceptance plan](docs/v1.md) starts with one feed, two instances and a shared Go contract. Browser calls use WebSockets over HTTP/2. A native gRPC client calls the same service.
 
-**Early implementation** · The root module provides [`wire.Chain`](chain.go) for composing standard HTTP middleware. Run `go test ./...` with Go 1.28rc1 and see the [runnable example](chain_test.go). The server and transport integrations remain proposals. The [reference site](site/) is built with GoWebFrameWerks and [GoWebFrameWidgets](https://github.com/monstercameron/GoWebFrameWidgets). The signatures below are proposals.
+**Early implementation** · The [reference site](site/) uses Werks and [Widgets](https://github.com/monstercameron/GoWebFrameWidgets). The v1 API and transport examples are design targets.
 
 Follow the [v1 delivery plan](https://github.com/monstercameron/GoWebFrameWire/issues/6) for dependencies and acceptance criteria. The first phase covers [module layout](docs/module-layout.md), [API ownership](docs/compatibility.md), [trust boundaries](docs/trust-boundaries.md) and [resource budgets](docs/budgets.md).
 
-## Proposed Werks integration
+## Install
+
+Use Go 1.28rc1 or a compatible newer toolchain. Inside a Go module, run
+
+```sh
+go get github.com/monstercameron/GoWebFrameWire
+```
+
+Import `wire "github.com/monstercameron/GoWebFrameWire"`. The first published prerelease, `v0.1.0-draft.3`, includes [`wire.Chain`](chain.go) and a [runnable middleware example](chain_test.go). Pin it by appending `@v0.1.0-draft.3` to the install command.
+
+Use `@main` for the latest merged development APIs. The native server wraps `http.Handler` and supports graceful drain, protected routes, scoped identities, Werks session cookies and dependency probes. See the [server example](example_native_test.go) and [tested upstream contracts](docs/upstream-fixtures.md). These APIs can change before v1.
+
+## Werks integration on main
+
+Use the same application-owned query and Go types in the client and server. This example assumes one query, an authenticator, an admission check and an existing Werks router.
 
 ```go
-a := app.New(mux, app.WithRPC(rpc.NewBinding(shared.RPC)))
-rpc.Handle(a, shared.LoadFeed, loadFeed)
+op, err := identity.NewOperation(shared.LoadFeed.Name())
+if err != nil {
+	return err
+}
 w, err := wire.New(
-	wire.WithRegistry(a),
-	wire.WithLogger(logger),
+	wire.WithRegistry(shared.RPC),
 	wire.WithAuthenticator(appAudience, authenticator),
-	wire.WithAdmission(shared.LoadFeed, mayReadFeed),
-	wire.WithLimits(shared.LoadFeed,
-		wire.WithRate(wire.PerSubject, rateLimiter),
-		wire.WithConcurrency(concurrencyLimiter),
-		wire.WithTimeout(2*time.Second)),
+	wire.WithProcedure(shared.LoadFeed, loadFeed, mayReadFeed),
+	wire.WithLimits(op, wire.WithTimeout(2*time.Second)),
+	wire.WithLogger(logger),
 )
 if err != nil {
 	return err
 }
-
-return app.ListenAndServeContext(ctx, addr, w.Wrap(a.Handler()))
+a := app.New(mux, app.WithRPC(w.Binding().RPCRegistry()))
+opts := append([]app.HandlerOption{app.WithHealthChecks("/healthz", "/readyz")}, w.HealthOptions()...)
+handler := w.Wrap(a.Handler(opts...))
 ```
 
-This sketch uses a configured router `mux`, a fixed application audience `appAudience`, a one-query registry, an app authenticator, a method check and Werks limiters. Register all handlers first. The proposed `rpc.NewBinding` isolates handlers per server. `WithRegistry` installs admission and freezes only that server’s snapshot. Middleware admits the procedure. The typed service still [checks each resource](ideas.md#one-policy-across-transports), including during SSR. Production also needs [coordinated draining](docs/api.md#server-lifecycle).
+Serve `handler` through your HTTP server. Call `w.BeginDrain` before HTTP shutdown and `w.Shutdown` under the same fresh deadline to flush diagnostics. Use `w.Binding()` for local `rpc.Invoke`. The [integration test](integration_native_test.go) shows how to charge once when a protected route invokes the same query. The typed service still [checks each resource](ideas.md#one-policy-across-transports). Stream, form and upload registration remain in the delivery plan.
 
 Wire targets Go 1.28, currently in preview. **Use the Go standard library directly wherever possible.** Reuse Werks' existing contracts, add small helpers for gaps and keep provider-specific code behind narrow interfaces. The goal is to minimize the API Wire has to support.
 

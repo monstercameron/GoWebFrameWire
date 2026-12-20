@@ -1,0 +1,57 @@
+# Native gRPC interoperability fixture
+
+This nested module probes the native gRPC side of A03 using the application
+types from `GoWebFrameWerks/examples/06-fullstack-rpc-ssr/shared`. The pinned
+dependencies are GoWebFrameWerks v1.13.1 and grpc-go v1.75.1; grpc-go brings
+protobuf v1.36.6 and the listed `golang.org/x/*` support modules transitively.
+The Go module declares Go 1.28rc1. The parent Wire module remains free of
+third-party dependencies.
+
+## Run
+
+From this directory in PowerShell:
+
+```powershell
+$env:GOTOOLCHAIN = 'go1.28rc1'
+$env:GOWORK = 'off'
+go version
+go mod verify
+gofmt -l .
+go vet ./...
+go build ./...
+go test -count=1 ./...
+go test -race -count=1 ./...
+```
+
+The Go tests bind a real loopback TCP listener and use grpc-go's HTTP/2
+transport with plaintext credentials (`h2c`). The JSON codec is advertised as
+`application/grpc+json`. It exercises unary feed loading and bidirectional
+feed events, including response delivery before client half-close, final
+trailers, cancellation observed by the server, unknown methods, malformed
+JSON and invalid application input.
+
+The Node fixture checks browser `JSON.parse` of Go-encoded
+`FeedResponse`/`LiveEvent` values and returns browser `JSON.stringify` request
+bytes which Go decodes as `FeedRequest`/`LiveEventsRequest`. This proves the
+two directions for the JSON codec shape against the shared Go types. Node is
+only a browser-JavaScript codec fixture; it is not a real browser or an
+end-to-end Wasm run. The focused test skips this portion if `node` is absent.
+
+## Adapter decision and limits
+
+This fixture selects grpc-go as the native HTTP/2 gRPC implementation and
+JSON as the shared-type adapter for this probe. It avoids copied Go structs
+and protobuf code generation while preserving the shared feed contracts.
+Native clients must opt into the `json` content subtype. This is a valid
+grpc-go codec path but it is not protobuf wire compatibility and will not
+interoperate with a conventional generated protobuf client or server unless
+that peer independently implements the same JSON subtype and service path.
+If protobuf interoperability is required, the application needs an explicit
+schema and generated or maintained protobuf adapter; shared Go source types
+alone do not define protobuf field numbers.
+
+## Same-peer tunnel check
+
+`TestGRPCWSTunnelSharesNativeFeedPeer` compares the same feed query and bidirectional events over native h2c and the Werks HTTP/1.1 WebSocket proxy. It verifies half-close, trailers and InvalidArgument. The proxy sends `application/grpc` without a subtype, so this isolated JSON-only test peer uses `grpc.ForceServerCodec(jsonCodec{})`. Mixed JSON and protobuf services need explicit codec negotiation.
+
+The [browser fixture](../ingress/) verifies HTTP/2 Extended CONNECT independently. Neither fixture proves a browser gRPC call over that ingress or production authorization parity.

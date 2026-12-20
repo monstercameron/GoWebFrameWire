@@ -15,14 +15,11 @@ resource policy, SQL schema and business effects remain application-owned.
 Werks owns its hooks and shared RPC contracts; Wire owns its adapters and
 provider-neutral contracts; provider modules own their backend details.
 
-Only `wire.Chain` in the [API draft](api.md) is implemented. Its Werks baseline names public APIs already used in the
-design, including `app.App.Handler`, `app.ListenAndServeContext`, RPC query,
-action, stream and upload definitions, `rpc.WithMiddleware`, Werks rate and
-concurrency limiters, and `grpcws.Server.Use`. Their appearance in the draft
-is not proof of a tested Wire integration or a supported release. In
-particular, `Descriptor`, `Unary`, per-server `NewBinding`, local `Invoke`,
-shared `grpcws.Method`, and hooks #106–112 are proposed upstream work until
-their released contracts and fixtures are verified.
+The `v0.1.0-draft.3` tag provides `wire.Chain`. The development server uses
+Werks v1.13.1. The [contract fixtures](upstream-fixtures.md) distinguish
+tested hooks from integration work still required. The [native peer](../interop/native/)
+and [browser ingress](../interop/ingress/) test separate transport paths.
+Passing both does not establish end-to-end feed delivery.
 
 | Proposed API / symbols (grouped by package) | Maturity and owner | Evidence required before support |
 | --- | --- | --- |

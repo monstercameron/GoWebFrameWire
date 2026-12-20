@@ -1,4 +1,4 @@
-name: Check the Wire module
+name: Check Wire modules
 
 on:
   push:
@@ -9,35 +9,83 @@ permissions:
   contents: read
 
 jobs:
-  root:
+  modules:
     runs-on: ubuntu-latest
     env:
       GOWORK: 'off'
-      GOTOOLCHAIN: go1.28rc1
+      WIRE_GO: go1.28rc1
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           # setup-go strips the RC suffix from go.mod. Let Go fetch the exact toolchain above.
           go-version: '1.27.x'
           cache: false
-      - name: Verify standalone module
+      - name: Select the Wire release candidate after setup-go sets GOTOOLCHAIN to local
+        run: echo "GOTOOLCHAIN=$WIRE_GO" >> "$GITHUB_ENV"
+      - name: Check repository invariants and discover modules
         run: |
           go version
-          test "$(go env GOVERSION)" = "$GOTOOLCHAIN"
-          go mod verify
-          go mod tidy -diff
-          go list -m all
-          test -z "$(go list -m -f '{{if .Replace}}{{.Path}}{{end}}' all)"
-          test -z "$(go list -deps -test -f '{{if and .Module (not .Module.Main)}}{{.ImportPath}}{{end}}' ./...)"
-          test -z "$(gofmt -l .)"
-          go vet ./...
-          go build ./...
-          go test -race -count=1 ./...
-      - name: Verify portable code
-        env:
-          GOOS: js
-          GOARCH: wasm
+          test "$(go env GOVERSION)" = "$WIRE_GO"
+          go run ./internal/check/cmd
+          go run ./internal/check/cmd modules | tee "$RUNNER_TEMP/wire-modules.tsv"
+          go version > "$RUNNER_TEMP/wire-toolchain.txt"
+          cat "$RUNNER_TEMP/wire-modules.tsv" >> "$RUNNER_TEMP/wire-toolchain.txt"
+      - name: Verify every discovered Go module
+        shell: bash
         run: |
-          go vet ./...
-          go build ./...
+          while IFS=$'\t' read -r dir module_path go_version; do
+            # The Pages renderer has its own workflow and retains its Go 1.25 floor.
+            if [[ "$dir" == site || "$dir" == site/* ]]; then
+              continue
+            fi
+            echo "Checking $module_path ($dir, go $go_version)"
+            go -C "$dir" mod verify
+            go -C "$dir" mod tidy -diff
+            go -C "$dir" list -m all
+            if go -C "$dir" list -m -f '{{if .Replace}}{{.Path}}{{end}}' all | grep -q .; then
+              echo "local replace found in $module_path"
+              exit 1
+            fi
+            external="$(go -C "$dir" list -deps -test -f '{{if and .Module (not .Module.Main) (ne .Module.Path "github.com/monstercameron/GoWebFrameWerks")}}{{.ImportPath}}{{end}}' ./...)"
+            if [[ "$dir" == . && -n "$external" ]]; then
+              echo "root module has third-party dependencies: $external"
+              exit 1
+            fi
+            go -C "$dir" vet ./...
+            if [[ "$dir" == interop/ingress ]]; then
+              go -C "$dir" build -o "$RUNNER_TEMP/ingress" .
+            else
+              go -C "$dir" build ./...
+            fi
+            go -C "$dir" test -count=1 ./...
+            go -C "$dir" test -race -count=1 ./...
+          done < "$RUNNER_TEMP/wire-modules.tsv"
+      - name: Verify portable Wasm modules
+        shell: bash
+        run: |
+          while IFS=$'\t' read -r dir module_path go_version; do
+            if [[ "$dir" != . && "$dir" != interop/contracts ]]; then
+              continue
+            fi
+            echo "Checking Wasm portability for $module_path ($dir)"
+            GOOS=js GOARCH=wasm go -C "$dir" vet ./...
+            GOOS=js GOARCH=wasm go -C "$dir" build ./...
+          done < "$RUNNER_TEMP/wire-modules.tsv"
+      - name: Install the public module in a fresh consumer
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/consumer"
+          cp chain_test.go "$RUNNER_TEMP/consumer/"
+          cd "$RUNNER_TEMP/consumer"
+          go mod init example.com/consumer
+          go get github.com/monstercameron/GoWebFrameWire
+          go mod tidy
+          go mod verify
+          go list -m all
+          go test -count=1 ./...
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wire-toolchain-and-module-list
+          path: ${{ runner.temp }}/wire-toolchain.txt
+          if-no-files-found: error
