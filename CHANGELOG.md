@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-draft.3
+
+- Added `wire.Chain`, an HTTP example and tests for middleware order and short-circuiting.
+- Documented the module boundaries, compatibility policy and proposed trust model.
+- Added unmeasured resource targets and arithmetic checks for conflicting budgets.
+
 ## 0.1.0-draft.2
 
 - Mapped [Werks prerequisites](docs/v1.md#a-fix-werks-first) to owners and tests. Split method admission from resource checks and made deadlines, fleet quotas, replay and live revocation explicit.

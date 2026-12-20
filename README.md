@@ -7,9 +7,11 @@
 
 GoWebFrameWire is the server integration layer proposed for [GoWebFrameWerks](https://github.com/monstercameron/GoWebFrameWerks) on **Go 1.28**. The [v1.0 acceptance plan](docs/v1.md) starts with one feed, two instances and a shared Go contract. Browser calls use WebSockets over HTTP/2. A native gRPC client calls the same service.
 
-**Design review** · No server binary, installable library or published API yet. The [reference site](site/) is built with GoWebFrameWerks and [GoWebFrameWidgets](https://github.com/monstercameron/GoWebFrameWidgets). The signatures below are proposals.
+**Early implementation** · The root module provides [`wire.Chain`](chain.go) for composing standard HTTP middleware. Run `go test ./...` with Go 1.28rc1 and see the [runnable example](chain_test.go). The server and transport integrations remain proposals. The [reference site](site/) is built with GoWebFrameWerks and [GoWebFrameWidgets](https://github.com/monstercameron/GoWebFrameWidgets). The signatures below are proposals.
 
-## Adding Wire to a Werks app
+Follow the [v1 delivery plan](https://github.com/monstercameron/GoWebFrameWire/issues/6) for dependencies and acceptance criteria. The first phase covers [module layout](docs/module-layout.md), [API ownership](docs/compatibility.md), [trust boundaries](docs/trust-boundaries.md) and [resource budgets](docs/budgets.md).
+
+## Proposed Werks integration
 
 ```go
 a := app.New(mux, app.WithRPC(rpc.NewBinding(shared.RPC)))

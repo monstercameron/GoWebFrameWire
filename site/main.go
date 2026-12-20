@@ -135,7 +135,7 @@ func reference(ctx context.Context, source, version string) (h.Node, error) {
 					widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit("v" + version), Dot: true}),
 					h.H1(h.T("Go API proposal")),
 					h.P(h.T("One Go contract connects browser and native clients to the same service. Review the proposed server API for GoWebFrameWerks.")),
-					h.Strong(h.T("Design only. No Wire server is available yet."))),
+					h.Strong(h.T("Only wire.Chain is implemented. The server is still in design."))),
 				h.Img(h.Src("tunnel.svg"), h.Alt("Two calls on one browser WebSocket become independent HTTP/2 streams through Wire."))),
 			h.Div(h.ID("reference"), h.TabIndex(-1),
 				h.Aside(h.Strong(h.T("On this page")), h.Nav(nav...), link("#top", "Back to top ↑")),
