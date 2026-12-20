@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -185,6 +186,69 @@ func TestChainErrAbortHandlerRunsMiddlewareCleanup(t *testing.T) {
 		t.Fatal("got successful response, want aborted HTTP connection")
 	}
 	awaitSignal(t, cleaned, "middleware cleanup after ErrAbortHandler")
+}
+
+func TestChainPanicAfterCommitDoesNotAppendResponse(t *testing.T) {
+	cleaned := make(chan struct{})
+	committed := make(chan struct{})
+	panicNow := make(chan struct{})
+	var panicOnce sync.Once
+	releasePanic := func() { panicOnce.Do(func() { close(panicNow) }) }
+	t.Cleanup(releasePanic)
+	middleware := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer close(cleaned)
+			next.ServeHTTP(w, r)
+		})
+	}
+	server := httptest.NewServer(wire.Chain(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, "committed")
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Errorf("Flush() error = %v", err)
+			return
+		}
+		close(committed)
+		<-panicNow
+		panic("handler failure")
+	}), middleware))
+	defer server.Close()
+
+	respCh := make(chan *http.Response, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		resp, err := http.Get(server.URL)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		respCh <- resp
+	}()
+	awaitSignal(t, committed, "response commitment")
+	var resp *http.Response
+	select {
+	case resp = <-respCh:
+	case err := <-errCh:
+		t.Fatalf("Get() error before committed response: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for committed response")
+	}
+	releasePanic()
+	if resp == nil {
+		t.Fatal("response is nil")
+	}
+	body, readErr := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if got, want := resp.StatusCode, http.StatusAccepted; got != want {
+		t.Errorf("status = %d, want %d", got, want)
+	}
+	if got, want := string(body), "committed"; got != want {
+		t.Errorf("body = %q, want %q", got, want)
+	}
+	if readErr == nil {
+		t.Error("response read error = nil, want connection termination after committed panic")
+	}
+	awaitSignal(t, cleaned, "middleware cleanup after committed panic")
 }
 
 func TestChainPreservesMultipleCookieHeaders(t *testing.T) {
