@@ -1,0 +1,27 @@
+# SQL providers
+
+This optional module targets Go 1.28rc1 and pins Wire at the published commit containing separate first-page and continuation statements. The application owns each `*sql.DB`, its connection limits, TLS policy, schema and shutdown. Set explicit connection timeouts. Avoid writing DSNs and raw driver errors to logs or responses.
+
+| Package | Driver | License | Behavior |
+| --- | --- | --- | --- |
+| `postgres` | pgx v5.13.0 stdlib | MIT | Numbered parameters, `RETURNING` and SQLSTATE classification |
+| `mysql` | go-sql-driver/mysql v1.11.0 | MPL-2.0 | InnoDB, positional parameters, byte-exact tenant keys, explicit no-op detection |
+| `sqlite` | modernc.org/sqlite v1.64.0 | BSD-3-Clause with bundled third-party notices | Local file, foreign keys on each connection, explicit busy timeout, one writer |
+
+These maintained drivers handle protocol negotiation or the SQLite engine. The SQL module graph includes transitive tooling and test dependencies. Run `go list -m all` here to inspect it. Import only your chosen adapter. The root Wire module has no driver dependency. A file-backed SQLite database provides local single-host persistence.
+
+## Reference application
+
+The [feed repository](feed/repository.go) expects the handler to verify access to the entire tenant feed. Set `store.Scope.Principal` from the current authorization scope and revision. It binds cursors to that scope. The SQL filters by tenant. Applications with finer access rules must include those filters in the query and enforce them on writes.
+
+Open one pool at startup with `postgres.Open(ctx, dsn)`, `mysql.Open(ctx, dsn)` or `sqlite.Open(ctx, path, busyTimeout)`. Pass the pool, corresponding engine, driver's `Classify` and an application-managed cursor signing key of at least 32 bytes to `feed.New`. Use the same signing key on all replicas. The reference queries use default driver isolation. Edits compare the expected revision inside a Werks transaction, increment on an actual change and retain the old revision on identical input. Test error categories with `errors.Is`. Reauthorize before reading or writing. Never replay a write after an unknown commit outcome.
+
+## Explicit migrations
+
+Run migrations separately from serving. Use a dedicated pool, trusted single-statement steps, a bounded context and the complete version history starting at 1. Exclude transaction control from the steps. Use `feed.Schema(engine)` for the initial feed DDL. `migrate.Plan` checks an ordered ledger against exact statement checksums. `migrate.Apply` verifies the live ledger under a lock on a pinned connection.
+
+PostgreSQL uses a transaction advisory lock. SQLite reserves the writer with `BEGIN IMMEDIATE`. Both roll back the pending batch on statement failure. MySQL uses a server-wide named lock and autocommit. Each statement gets a dirty ledger entry before execution. A crash or failed statement stops subsequent runs. With all runners stopped, inspect the actual schema and the reviewed statement. After backing up, either finish the exact change and mark that matching row clean or verify the previous schema was fully restored before removing only the uncommitted ledger entry. Never clear a dirty flag automatically. Check the stored version, name and checksum before resuming.
+
+## Verification
+
+Run `go test -count=1 ./...` here for local tests including real SQLite files. The [database CI job](../../.github/workflows/root.yml) supplies disposable PostgreSQL 17 and MySQL 8.4 instances, sets `WIRE_POSTGRES_DSN` and `WIRE_MYSQL_DSN`, and enables `WIRE_TEST_MIGRATIONS=1`. Use only clean, disposable databases. Tests create tables, terminate their own transaction connections and deliberately leave a failed MySQL migration for inspection. Discard those databases after the run.

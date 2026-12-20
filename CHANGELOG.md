@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-draft.17
+
+- Add optional PostgreSQL, MySQL and file-backed SQLite adapters and a tenant-scoped reference feed with revision checks.
+- Plan and run explicit migrations against an ordered checksum ledger. Exercise disposable PostgreSQL and MySQL servers in CI.
+
 ## 0.1.0-draft.16
 
 - Apply per-route Werks SSR limits after guards with optional static shell fallback on overload. Keep ordinary failures and committed streams intact.

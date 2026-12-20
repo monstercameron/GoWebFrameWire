@@ -17,7 +17,9 @@ Werks and Widgets requirements are owned by the site and do not change the
 root module's dependency graph. Go commands run from the root do not traverse
 the nested module; verify it from `site/` separately.
 
-Future database providers, protocol interoperability adapters and CLI tools
+The optional [SQL module](../providers/sql/README.md) pins Wire at commit `fa34777` and keeps each database driver in its own package.
+
+Additional database providers, protocol interoperability adapters and CLI tools
 belong in their own modules when they need dependencies beyond the standard
 library. Provider modules depend on the root contracts and the driver's
 module. Interoperability modules own their protocol libraries and fixtures.
