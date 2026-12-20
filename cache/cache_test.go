@@ -68,6 +68,57 @@ func TestLoadCachesZeroAndSeparatesScopes(t *testing.T) {
 	}
 }
 
+func TestConcurrentLoadsDoNotJoinAcrossScopes(t *testing.T) {
+	c := newTestCache(t)
+	started := make(chan string, 2)
+	releaseA, releaseB := make(chan struct{}), make(chan struct{})
+	release := map[string]chan struct{}{
+		"user-a": releaseA,
+		"user-b": releaseB,
+	}
+	finish := map[string]func(){
+		"user-a": sync.OnceFunc(func() { close(releaseA) }),
+		"user-b": sync.OnceFunc(func() { close(releaseB) }),
+	}
+	t.Cleanup(func() { finish["user-a"](); finish["user-b"]() })
+	results := make(chan string, 2)
+
+	for _, scope := range []string{"user-a", "user-b"} {
+		scope := scope
+		go func() {
+			value, err := c.Load(context.Background(), Key{Scope: scope, Name: "post"}, time.Minute, func(context.Context) (string, error) {
+				started <- scope
+				<-release[scope]
+				return scope, nil
+			})
+			if err != nil {
+				results <- "error: " + err.Error()
+				return
+			}
+			results <- value
+		}()
+	}
+
+	seen := map[string]bool{}
+	for range 2 {
+		select {
+		case scope := <-started:
+			seen[scope] = true
+		case <-time.After(time.Second):
+			t.Fatal("both scoped fetches did not start independently")
+		}
+	}
+	if !seen["user-a"] || !seen["user-b"] {
+		t.Fatalf("started scopes got %v, want user-a and user-b", seen)
+	}
+	finish["user-a"]()
+	finish["user-b"]()
+	got := map[string]bool{<-results: true, <-results: true}
+	if !got["user-a"] || !got["user-b"] {
+		t.Fatalf("load results got %v, want separate user-a and user-b values", got)
+	}
+}
+
 func TestLoadSharesOneFetch(t *testing.T) {
 	c := newTestCache(t)
 	started := make(chan struct{})
