@@ -23,6 +23,7 @@ type Unary[In, Out any] interface {
 }
 
 type rpcConfig struct {
+	metrics    *rpc.MetricsRegistry
 	contract   *rpc.Registry
 	procedures map[string]procedure
 	binding    *rpc.Binding
@@ -34,6 +35,43 @@ type procedure struct {
 	early   bool
 	op      identity.Operation
 	public  bool
+}
+
+// WithRPCMetrics records completed Werks dispatches in a caller-owned registry.
+// Use a separate registry per server. Protect any exported metrics endpoint.
+func WithRPCMetrics(m *rpc.MetricsRegistry) Option {
+	return func(c *config) error {
+		if m == nil || c.metrics != nil {
+			return errors.New("wire: missing or duplicate RPC metrics registry")
+		}
+		c.metrics = m
+		return nil
+	}
+}
+
+// measuredDispatch lets Werks finish its counters before its outer recovery
+// boundary sees a panic. v1.13.1 decrements in-flight only on normal return.
+func measuredDispatch(m *rpc.MetricsRegistry) rpc.Middleware {
+	measure := m.Middleware()
+	return func(next rpc.HandlerFunc) rpc.HandlerFunc {
+		return func(ctx context.Context, call *rpc.Call, in any) (any, error) {
+			var failure any
+			wrapped := measure(func(ctx context.Context, call *rpc.Call, in any) (out any, err error) {
+				defer func() {
+					if p := recover(); p != nil {
+						failure = p
+						err = errors.New("wire: RPC handler panic")
+					}
+				}()
+				return next(ctx, call, in)
+			})
+			out, err := wrapped(ctx, call, in)
+			if failure != nil {
+				panic(failure)
+			}
+			return out, err
+		}
+	}
 }
 
 // WithRegistry selects the shared declarations for this instance. New stages
@@ -113,6 +151,9 @@ func (s *Server) Binding() *rpc.Binding { return s.cfg.binding }
 
 func (s *Server) activate() (err error) {
 	if s.cfg.contract == nil {
+		if s.cfg.metrics != nil {
+			return errors.New("wire: RPC metrics require a registry")
+		}
 		if len(s.cfg.procedures) > 0 {
 			return errors.New("wire: procedures require a registry")
 		}
@@ -140,6 +181,9 @@ func (s *Server) activate() (err error) {
 			b.Protect(name)
 		}
 		s.cfg.procedures[name] = p
+	}
+	if s.cfg.metrics != nil {
+		rpc.WithMiddleware(b, measuredDispatch(s.cfg.metrics))
 	}
 	rpc.WithMiddleware(b, s.dispatch)
 	b.Activate()

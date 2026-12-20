@@ -62,7 +62,8 @@ The table below reports the isolated contracts module. Separate Go 1.28rc1 tests
 
 - [Binding and form tests](../form_native_test.go) reuse options after failed activation and build two independent servers concurrently. They exercise form and JSON submission, deny before multipart reads and check cleanup after a file spills to disk.
 - [Dispatch tests](../dispatch_native_test.go) count checks per batch entry, nested query and local invocation. SSR rejects direct and nested actions.
-- [Stream tests](../stream_native_test.go) check denial before headers, one quota debit, request cancellation and credential expiry. Cross-instance revocation and queued-frame discard remain open.
+- [Stream tests](../stream_native_test.go) check denial before headers, one quota debit, request cancellation and credential expiry. [Delivery tests](../delivery/delivery_native_test.go) reject a queued SSE frame after a revision change. Cross-instance revocation against shared durable state remains open.
+- [Routed tunnel tests](../tunnel/lifecycle_native_test.go) exercise pre-dial denial, cancellation and drain. [Build retirement](../tunnel/rollout_native_test.go) checks reload trailers on an open socket. The [HTTP/2 browser fixture](../interop/ingress/) uses a separate unary bridge.
 - [Native gRPC tests](../interop/native/protobuf_test.go) compare all four modes over HTTP/2 and the HTTP/1.1 WebSocket tunnel with generated protobuf bindings.
 
 ## Versioned fixture plan and outcome
