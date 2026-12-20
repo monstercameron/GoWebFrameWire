@@ -104,14 +104,14 @@ try {
   await firstRetry.finished();
   await page.waitForFunction(() => document.querySelector('#retry')?.textContent === 'partial');
   let counts = await page.evaluate(async () => await (await fetch('/counts')).json());
-  if (counts.retry !== 1) throw new Error(`partial stream was retried ${counts.retry} times`);
+  if (counts.retry !== 1 || counts.retryEffects !== 1) throw new Error(`partial mutation state was ${JSON.stringify(counts)}`);
   const secondRetryResponse = page.waitForResponse(res => res.url() === baseURL + '/retry');
   await page.locator('#run-retry').click();
   const secondRetry = await secondRetryResponse;
   await secondRetry.finished();
   await page.waitForFunction(() => document.querySelector('#retry')?.textContent === 'partialsecond-attempt');
   counts = await page.evaluate(async () => await (await fetch('/counts')).json());
-  if (counts.retry !== 2) throw new Error(`explicit retry count was ${counts.retry}, want 2`);
+  if (counts.retry !== 2 || counts.retryEffects !== 1) throw new Error(`explicit retry state was ${JSON.stringify(counts)}`);
 
   const firstSupersededResponse = page.waitForResponse(res => res.url() === baseURL + '/supersede');
   await page.locator('#run-supersede').click();

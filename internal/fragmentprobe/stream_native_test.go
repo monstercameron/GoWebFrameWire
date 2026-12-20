@@ -52,6 +52,7 @@ func TestHTMLeXStreamThroughWireProxy(t *testing.T) {
 	supersededDone := make(chan struct{})
 	var supersedeCalls atomic.Int32
 	var retryCalls atomic.Int32
+	var retryEffects atomic.Int32
 	var writes atomic.Int32
 	upstreamMux := http.NewServeMux()
 	upstreamMux.HandleFunc("POST /posts", func(w http.ResponseWriter, r *http.Request) {
@@ -209,10 +210,17 @@ func TestHTMLeXStreamThroughWireProxy(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = io.WriteString(w, `<fragment target="#incomplete(append)"><span>must-not-appear</span>`)
 	})
-	upstreamMux.HandleFunc("GET /retry", func(w http.ResponseWriter, _ *http.Request) {
+	upstreamMux.HandleFunc("POST /retry", func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 1024)
+		parseErr := r.ParseMultipartForm(1024)
+		if parseErr != nil && parseErr != http.ErrNotMultipart || r.PostForm.Get("operation") != "retry-op" {
+			http.Error(w, "invalid retry operation", http.StatusBadRequest)
+			return
+		}
 		attempt := retryCalls.Add(1)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if attempt == 1 {
+			retryEffects.Add(1)
 			_, _ = io.WriteString(w, `<fragment target="#retry(append)"><span>partial</span></fragment><fragment target="#retry(append)"><span>incomplete`)
 			return
 		}
@@ -245,7 +253,7 @@ func TestHTMLeXStreamThroughWireProxy(t *testing.T) {
 	upstreamMux.HandleFunc("GET /counts", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if err := json.NewEncoder(w).Encode(map[string]int32{
-			"retry": retryCalls.Load(), "supersede": supersedeCalls.Load(),
+			"retry": retryCalls.Load(), "retryEffects": retryEffects.Load(), "supersede": supersedeCalls.Load(),
 		}); err != nil {
 			t.Error(err)
 		}
@@ -301,7 +309,7 @@ func TestHTMLeXStreamThroughWireProxy(t *testing.T) {
 <div id="inner">inner-old</div><div id="outer">outer-old</div><div id="append">append-old</div><div id="prepend">prepend-old</div>
 <div id="before-target"></div><div id="after-target"></div><div id="remove">remove-old</div>
 <button id="run-incomplete" GET="/incomplete" target="#incomplete(append)">incomplete</button><div id="incomplete"></div>
-<button id="run-retry" GET="/retry" target="#retry(append)">retry</button><div id="retry"></div>
+<form method="post" action="/retry" post="/retry" request-marker><input type="hidden" name="operation" value="retry-op"><button id="run-retry" type="submit">retry</button></form><div id="retry"></div>
 <button id="run-supersede" GET="/supersede" target="#supersede(innerHTML)">supersede</button><div id="supersede"></div></body></html>`); err != nil {
 				t.Error(err)
 			}
