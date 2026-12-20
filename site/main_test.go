@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// TestReference checks declaration syntax only. The proposal has no implementation.
+// TestReference checks declaration syntax only. Runtime behavior is tested in each module.
 func TestReference(t *testing.T) {
 	if err := build(); err != nil {
 		t.Fatal(err)

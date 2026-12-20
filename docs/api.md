@@ -1,6 +1,6 @@
 # GoWebFrameWire API proposal
 
-Design draft. These are proposed Go declarations for discussion. Only wire.Chain is implemented in the development module. Each section names its package. Opaque types stand for implementation details.
+Design draft. These are proposed Go declarations for discussion. The first tag includes wire.Chain. See the [development example](../example_native_test.go) for implemented server calls. Each section names its package. Opaque types stand for implementation details.
 
 ## Server lifecycle
 
@@ -74,10 +74,13 @@ NewBinding copies declarations into a server-local registration table. Accept de
 
 The proposed portable Descriptor covers QueryDef, ActionDef, StreamDef and UploadDef through a private Werks marker. Preserve the existing sealed Procedure interface. Expose the action created by HandleForm from the registry so the same descriptor covers form and JSON requests. Run method admission for forms and uploads before parsing or spooling input. Keep CSRF and byte limits independent. Unary uses Call to check both Go types at compile time. Invoke dispatches through the registry without calling the client transport.
 
-Package wire. Associate an existing Werks procedure with its typed unary method at startup. Use that binding for access checks across RPC, SSR, gRPC and opted-in tools. Reject conflicting bindings.
+Package wire. The development server accepts query and action handlers through WithProcedure or WithPublicProcedure. Its Unary constraint combines rpc.Procedure with a typed Call. New builds a private Werks binding. Use Binding().RPCRegistry() with app.WithRPC and Binding() with rpc.Invoke. Protected operations use identity.NewOperation(proc.Name()). Public handlers receive no principal. WithMethod and WithStreamMethod remain proposed.
 
 ```go
-func WithRegistry(reg rpc.Registrar) Option
+func WithRegistry(contract *rpc.Registry) Option
+func WithProcedure[In, Out any](proc Unary[In, Out], handler func(context.Context, In) (Out, error), check Admission) Option
+func WithPublicProcedure[In, Out any](proc Unary[In, Out], handler func(context.Context, In) (Out, error)) Option
+func (s *Server) Binding() *rpc.Binding
 func WithMethod[In, Out any](proc rpc.Unary[In, Out], method *grpcws.Method[In, Out]) Option
 func WithStreamMethod[In, Out any](proc *rpc.StreamDef[In, Out], method *grpcws.Method[In, Out]) Option
 ```
@@ -175,7 +178,7 @@ type Quota interface {
 	Allow(ctx context.Context, key string) (allowed bool, retryAfter time.Duration, err error)
 }
 
-func WithLimits(proc rpc.Descriptor, opts ...LimitOption) Option
+func WithLimits(op identity.Operation, opts ...LimitOption) Option
 func WithMethodLimits[In, Out any](method *grpcws.Method[In, Out], opts ...LimitOption) Option
 func WithRate(scope Scope, limiter *rpc.RateLimiter) LimitOption
 func WithQuota(scope Scope, provider Quota) LimitOption
@@ -464,7 +467,7 @@ Write validates all fragments before committing. A field error uses HTTP 200 wit
 
 ## Persistent records
 
-Package store. Use a small typed reader for the feed and Werks db.Queryer for SQL execution. A concrete application repository binds either a connection pool or a transaction. Keep writes in the same transaction as the outbox record and scheduled work.
+Package store. The development Reader[T] is a concrete SQL reader. Read and List require a verified Scope, and results carry Record[T] revisions. Cursor claims are authenticated and visible. Keep sensitive data out of ordering keys and enforce tenant restrictions in SQL. The proposed provider interface below is still under review. Use a small typed reader for the feed and Werks db.Queryer for SQL execution. A concrete application repository binds either a connection pool or a transaction. Keep writes in the same transaction as the outbox record and scheduled work.
 
 ```go
 type Cursor string
@@ -484,7 +487,9 @@ Use Werks db.InTx for transactions. Require stable ordering and bounded pages. V
 
 ## Cache
 
-Package cache. Share the application's Go type with the persistent store. A zero value can be a hit. The boolean distinguishes a miss and the error reports a provider failure.
+Package cache. Development builds use a process-local memory backend. Pass a Limits value to cache.New and use Key{Scope, Name} for reads and invalidations. Set a Size callback to account for payload bytes. The shared backend interface and cross-instance invalidation below remain proposed.
+
+Share the application's Go type with the persistent store. A zero value can be a hit. The boolean distinguishes a miss and the error reports a provider failure.
 
 ```go
 type Backend[T any] interface {
@@ -657,12 +662,12 @@ Return 401 for missing credentials, 403 for denied access, 429 for caller quota 
 
 ## Health and logging
 
-Proposed in Werks app. Werks owns both probe endpoints through its existing WithHealthChecks option. Wire supplies dependency callbacks through Werks handler options. Required failures affect readiness. Optional failures report degradation.
+Werks owns both probe endpoints through app.WithHealthChecks. Wire supplies checks and drain state through HealthOptions. Required failures affect readiness. Optional failures report degradation.
 
 ```go
-func WithRequiredCheck(name string, check func(context.Context) error) HandlerOption
-func WithOptionalCheck(name string, check func(context.Context) error) HandlerOption
-func WithDraining(draining func() bool) HandlerOption
+func WithRequiredCheck(name string, check func(context.Context) error) Option
+func WithOptionalCheck(name string, check func(context.Context) error) Option
+func (s *Server) HealthOptions() []app.HandlerOption
 ```
 
 Package wire. Send structured logs to stdout. The collector owns rotation and retention. Only authorized operators may access detailed status.
