@@ -44,9 +44,26 @@ async function run() {
         assert.match(document.headers()["cache-control"], /no-store/);
         await page.getByRole("button", { name: "Publish" }).waitFor();
         assert.equal(await page.locator("#posts li").count(), 0);
+        const styledResponse = page.waitForResponse(res => res.url() === url + "/styled");
+        await page.getByRole("link", { name: "Styled fragment" }).click();
+        const styled = await styledResponse;
+        assert.match(styled.headers().link, /<\/assets\/fragment\.css>; rel=preload; as=style/i);
+        await page.getByText("styled fragment", { exact: true }).waitFor();
+        const mountsBeforeReplace = await page.evaluate(() => window.probeMounts);
+        const disposalsBeforeReplace = await page.evaluate(() => window.probeDisposals || 0);
+        await page.getByRole("button", { name: "Replace owned subtree" }).click();
+        await page.getByText("replacement", { exact: true }).waitFor();
+        assert.equal(await page.locator("#outside").textContent(), "outside survives");
+        assert.equal(await page.evaluate(() => window.probeMounts), mountsBeforeReplace);
+        assert.equal(await page.evaluate(() => window.probeDisposals), disposalsBeforeReplace + 1);
       } else {
+        await submit("", 422);
+        await page.getByRole("alert").getByText("Enter a post").waitFor();
         await submit("Native", 303);
         await page.waitForURL(url + "/?posted=true");
+        await page.getByRole("link", { name: "Next" }).click();
+        await page.waitForURL(url + "/next");
+        await page.getByText("Full page GET", { exact: true }).waitFor();
       }
       await page.close();
     }

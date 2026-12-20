@@ -27,10 +27,19 @@ import (
 type formSession struct{}
 
 func (formSession) Authenticate(_ context.Context, cred identity.Credential, audience string) (identity.Principal, identity.Outcome) {
-	if cred.Header().Get("Cookie") != "sid=test" {
+	cookie := cred.Header().Get("Cookie")
+	if cookie != "sid=test" && cookie != "sid=other" && cookie != "sid=foreign" {
 		return identity.Principal{}, identity.Unauthenticated()
 	}
-	return identity.Principal{Issuer: "fixture", Subject: "author", Tenant: "tenant", Audience: audience, ExpiresAt: time.Now().Add(time.Hour)}, identity.Allow()
+	subject := "author"
+	if cookie == "sid=other" {
+		subject = "other"
+	}
+	tenant := "tenant"
+	if cookie == "sid=foreign" {
+		tenant = "another-tenant"
+	}
+	return identity.Principal{Issuer: "fixture", Subject: subject, Tenant: tenant, Audience: audience, ExpiresAt: time.Now().Add(time.Hour)}, identity.Allow()
 }
 
 func TestOneProtectedActionAcrossFormVariants(t *testing.T) {
@@ -112,15 +121,18 @@ func TestOneProtectedActionAcrossFormVariants(t *testing.T) {
 		hx, ex, history bool
 		status          int
 		want            string
+		cookie          string
 	}{
-		{"document", false, false, false, 303, ""},
-		{"htmx", true, false, false, 200, "<li>author: &lt;post&gt;</li>"},
-		{"htmlex", false, true, false, 200, `<fragment target="#feed(append)"><li>author: &lt;post&gt;</li></fragment>`},
-		{"restore", true, false, true, 303, ""},
-		{"conflict", true, true, false, 400, ""},
-		{"missing csrf", true, false, false, 403, ""},
-		{"missing origin", false, true, false, 403, ""},
-		{"missing session", false, true, false, 401, ""},
+		{"document", false, false, false, 303, "", ""},
+		{"htmx", true, false, false, 200, "<li>author: &lt;post&gt;</li>", ""},
+		{"htmx other identity", true, false, false, 200, "<li>other: &lt;post&gt;</li>", "sid=other"},
+		{"unauthorized action", true, false, false, 403, "", "sid=foreign"},
+		{"htmlex", false, true, false, 200, `<fragment target="#feed(append)"><li>author: &lt;post&gt;</li></fragment>`, ""},
+		{"restore", true, false, true, 303, "", ""},
+		{"conflict", true, true, false, 400, "", ""},
+		{"missing csrf", true, false, false, 403, "", ""},
+		{"missing origin", false, true, false, 403, "", ""},
+		{"missing session", false, true, false, 401, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			checks, writes = 0, 0
@@ -148,7 +160,11 @@ func TestOneProtectedActionAcrossFormVariants(t *testing.T) {
 				r.Header.Set("Origin", "https://example.test")
 			}
 			if tc.name != "missing session" {
-				r.Header.Set("Cookie", "sid=test")
+				cookie := tc.cookie
+				if cookie == "" {
+					cookie = "sid=test"
+				}
+				r.Header.Set("Cookie", cookie)
 			}
 			if tc.hx {
 				r.Header.Set("HX-Request", "true")
