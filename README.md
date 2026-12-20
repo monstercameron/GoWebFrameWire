@@ -51,6 +51,12 @@ Use [`dependency.Do`](dependency/retry.go) only at the initiating dependency cal
 
 [`compresshttp.File`](compresshttp/compresshttp.go) selects precompressed static assets. Mount `compresshttp.DecodeRequest` on routes accepting bounded gzip input. Streaming responses keep their own flush behavior.
 
+## Configuration inspection on main
+
+Use [`config.Inspect`](config/report.go) with an application JSON reader and `config.Overrides`. Use the returned configuration only at startup. Pass `cfg.DrainDelay` to `wire.WithDrainDelay` and resolve secrets separately with `config.NewResolver`. Serialize only the returned report for diagnostics. It identifies the delay source, counts unresolved secret references and flags policies that still require runtime validation. The check never resolves credentials, opens a listener or applies migrations.
+
+The [Wire CLI work](https://github.com/monstercameron/GoWebFrameWire/issues/59) also includes a scoped HTTPS status client and offline migration planning. The Werks command integration is pending.
+
 ## Operator monitoring on main
 
 Use [operator.New](docs/api.md#operator-monitor) for a private JSON snapshot and bounded live updates. It requires a declared operation, a current session revision and an application-specific operator check. The monitor reports dependency health, request and SSE counts, optional RPC and render pressure, and recent delegated activity for the operator's tenant. Keep public readiness probes separate.

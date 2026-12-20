@@ -9,6 +9,7 @@ import (
 	"time"
 
 	sqlstore "github.com/monstercameron/GoWebFrameWire/providers/sql"
+	"github.com/monstercameron/GoWebFrameWire/providers/sql/internal/fwmigrate"
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/migrate"
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/mysql"
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/postgres"
@@ -25,10 +26,13 @@ func TestServerLedger(t *testing.T) {
 			defer cancel()
 			var pool *sql.DB
 			var err error
+			var dsn string
 			if engine == sqlstore.PostgreSQL {
-				pool, err = postgres.Open(ctx, os.Getenv("WIRE_POSTGRES_DSN"))
+				dsn = os.Getenv("WIRE_POSTGRES_DSN")
+				pool, err = postgres.Open(ctx, dsn)
 			} else {
-				pool, err = mysql.Open(ctx, os.Getenv("WIRE_MYSQL_DSN"))
+				dsn = os.Getenv("WIRE_MYSQL_DSN")
+				pool, err = mysql.Open(ctx, dsn)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -38,6 +42,14 @@ func TestServerLedger(t *testing.T) {
 				{Version: 1, Name: "init_probe", SQL: "CREATE TABLE wire_ddl_probe (id INTEGER PRIMARY KEY)"},
 				{Version: 2, Name: "expand_probe", SQL: "ALTER TABLE wire_ddl_probe ADD detail VARCHAR(16)"},
 				{Version: 3, Name: "contract_probe", SQL: "ALTER TABLE wire_ddl_probe DROP COLUMN detail"},
+			}
+			// Use the same disposable database to prove that the adapter and
+			// the application's migration library agree on the applied prefix.
+			data := []byte(`{"engine":"` + string(engine) + `","steps":[{"version":1,"name":"init_probe","sql":"CREATE TABLE wire_ddl_probe (id INTEGER PRIMARY KEY)"}]}`)
+			for range 2 {
+				if err := fwmigrate.Apply(ctx, data, dsn); err != nil {
+					t.Fatalf("apply via fw adapter: %v", err)
+				}
 			}
 			for _, n := range []int{1, 1, 2, 3, 3} {
 				if err := migrate.Apply(ctx, pool, engine, steps[:n]); err != nil {
