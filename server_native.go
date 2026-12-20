@@ -109,6 +109,7 @@ func (s *Server) Wrap(next http.Handler) http.Handler {
 	if s == nil || s.idle == nil || next == nil {
 		return http.HandlerFunc(unavailable)
 	}
+	next = s.earlyRPC(next)
 	cookieHandler := boundary.CookieProtection(next)
 	handler := access.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := s.requestIdentity(r.Context(), r.Header)

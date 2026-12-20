@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"strings"
 	"sync/atomic"
 
 	"github.com/monstercameron/GoWebFrameWerks/fwerr"
@@ -27,7 +29,9 @@ type rpcConfig struct {
 }
 
 type procedure struct {
-	install func(*rpc.Binding)
+	install func(*rpc.Binding) http.Handler
+	form    http.Handler
+	early   bool
 	op      identity.Operation
 	public  bool
 }
@@ -74,29 +78,33 @@ func registerProcedure[In, Out any](proc Unary[In, Out], handler func(context.Co
 				name = p.Name()
 			}
 		}
-		op, err := identity.NewOperation(name)
-		if err != nil {
-			return errors.New("wire: invalid RPC declaration")
-		}
-		if _, ok := c.procedures[name]; ok {
-			return errors.New("wire: duplicate RPC procedure")
-		}
-		if !public {
-			if err := WithOperation(op, check)(c); err != nil {
-				return err
-			}
-		}
-		if c.procedures == nil {
-			c.procedures = make(map[string]procedure)
-		}
-		c.procedures[name] = procedure{op: op, public: public, install: func(b *rpc.Binding) {
+		return c.register(name, check, public, false, func(b *rpc.Binding) http.Handler {
 			rpc.Handle(b, proc, handler)
-			if !public {
-				b.Protect(name)
-			}
-		}}
-		return nil
+			return nil
+		})
 	}
+}
+
+// register stores declarations on the new config. Nothing mutable is shared
+// between two servers constructed with the same options.
+func (c *config) register(name string, check Admission, public, early bool, install func(*rpc.Binding) http.Handler) error {
+	op, err := identity.NewOperation(name)
+	if err != nil {
+		return errors.New("wire: invalid RPC declaration")
+	}
+	if _, ok := c.procedures[name]; ok {
+		return errors.New("wire: duplicate RPC procedure")
+	}
+	if !public {
+		if err := WithOperation(op, check)(c); err != nil {
+			return err
+		}
+	}
+	if c.procedures == nil {
+		c.procedures = make(map[string]procedure)
+	}
+	c.procedures[name] = procedure{op: op, public: public, early: early, install: install}
+	return nil
 }
 
 // Binding returns the activated Werks binding, or nil without WithRegistry.
@@ -122,16 +130,65 @@ func (s *Server) activate() (err error) {
 		}
 	}()
 	b := rpc.NewBinding(s.cfg.contract)
-	for _, p := range s.cfg.procedures {
+	for name, p := range s.cfg.procedures {
 		if p.public && s.cfg.operations[p.op] != nil {
 			return errors.New("wire: public procedure conflicts with protected operation")
 		}
-		p.install(b)
+		p.form = p.install(b)
+		p.install = nil
+		if !p.public {
+			b.Protect(name)
+		}
+		s.cfg.procedures[name] = p
 	}
 	rpc.WithMiddleware(b, s.dispatch)
 	b.Activate()
 	s.cfg.binding = b
 	return nil
+}
+
+// earlyRPC checks streams and uploads before handing the request to Werks.
+// This keeps the admitted context and concurrency slot alive across parsing,
+// middleware and delivery. Werks also accepts a slash before a procedure
+// name. Reject that alias instead of letting it bypass the exact route.
+func (s *Server) earlyRPC(next http.Handler) http.Handler {
+	const prefix = "/_fw/rpc/"
+	routes := make(map[string]http.Handler)
+	for name, p := range s.cfg.procedures {
+		if !p.early {
+			continue
+		}
+		handler, err := s.Protect(p.op, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			user, err := s.principal(r.Context())
+			if err != nil {
+				s.writeError(w, r, err)
+				return
+			}
+			ctx, cancel := context.WithDeadline(r.Context(), user.ExpiresAt)
+			defer cancel()
+			next.ServeHTTP(w, r.WithContext(ctx))
+		}))
+		if err != nil {
+			return http.HandlerFunc(unavailable)
+		}
+		routes[prefix+name] = handler
+	}
+	if len(routes) == 0 {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if route := routes[r.URL.Path]; route != nil {
+			route.ServeHTTP(w, r)
+			return
+		}
+		// A raw binding.HTTPHandler also accepts /name. Reserve only
+		// the canonical RPC path and refuse this ambiguous alias.
+		if strings.HasPrefix(r.URL.Path, prefix+"/") || routes[prefix+strings.TrimPrefix(r.URL.Path, "/")] != nil {
+			http.NotFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 type admissionKey struct{}
@@ -166,6 +223,11 @@ func (s *Server) dispatch(next rpc.HandlerFunc) rpc.HandlerFunc {
 				return nil, s.statusError(ctx, err)
 			}
 			return next(ctx, call, in)
+		}
+		if p.early {
+			// A custom mount must never dispatch a stream or upload without
+			// its original HTTP request's admission.
+			return nil, s.statusError(ctx, identity.Unavailable().Err())
 		}
 		admitted, release, err := s.admit(ctx, p.op)
 		if err != nil {

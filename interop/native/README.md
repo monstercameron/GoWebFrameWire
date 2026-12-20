@@ -2,8 +2,8 @@
 
 This nested module probes the native gRPC side of A03 using the application
 types from `GoWebFrameWerks/examples/06-fullstack-rpc-ssr/shared`. The pinned
-dependencies are GoWebFrameWerks v1.13.1 and grpc-go v1.75.1; grpc-go brings
-protobuf v1.36.6 and the listed `golang.org/x/*` support modules transitively.
+dependencies are GoWebFrameWerks v1.13.1, grpc-go v1.75.1 and protobuf v1.36.6.
+The protobuf fixture uses grpc-go's generated interop test service.
 The Go module declares Go 1.28rc1. The parent Wire module remains free of
 third-party dependencies.
 
@@ -49,6 +49,15 @@ that peer independently implements the same JSON subtype and service path.
 If protobuf interoperability is required, the application needs an explicit
 schema and generated or maintained protobuf adapter; shared Go source types
 alone do not define protobuf field numbers.
+
+## Protobuf transport
+
+[The protobuf tests](protobuf_test.go) exercise the generated grpc-go test client
+and typed Werks methods over a WebSocket proxy. Both use the same service
+definition on real loopback HTTP/2 listeners. Tests cover unary, server streaming,
+client streaming and bidirectional calls, including terminal reads. The proxy
+uses HTTP/1.1 Upgrade on its client side. The generated messages stay in this
+nested module. Application feed types continue to use the JSON fixture.
 
 ## Same-peer tunnel check
 

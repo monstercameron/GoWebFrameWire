@@ -40,39 +40,23 @@ func (s *Server) Authenticate(ctx context.Context, credential identity.Credentia
 func (s *Server) Delegate(ctx context.Context, grantID string) (context.Context, error)
 ```
 
-Build a fresh binding per server from shared declarations before registering handlers. WithRegistry makes New validate and freeze a private dispatch snapshot including admission middleware. WithTunnel does the same for the instance’s typed tunnel. Reject missing handlers, foreign bindings, duplicate policy owners and undeclared operations. Validate all options before activation. A failed build leaves the binding editable and installs no middleware. A successful build rejects late mutations to that binding. No server writes to the shared contract.
+Build a fresh binding per server from shared declarations before registering handlers. WithRegistry makes New validate and freeze a private dispatch snapshot including admission middleware. WithTunnel remains a proposal for a separate typed tunnel. Reject missing handlers, foreign bindings, duplicate policy owners and undeclared operations. Validate all options before activation. A failed build discards the private binding and leaves the source registry reusable. A successful build rejects late mutations to that binding. No server writes to the shared contract.
 
-These proposed Werks hooks must route HTTP, forms, SSE, SSR, batch and Invoke through the same snapshot. Refuse to serve an unactivated binding. Two servers built in parallel from one contract must retain different handlers and policies.
+Werks v1.13.1 routes HTTP, forms, SSE, SSR, batch and Invoke through the same active binding. Refuse to serve an unactivated binding. Two servers built in parallel from one contract must retain different handlers and policies.
 
 Wrap preserves the identity result for downstream decisions. Public endpoints can serve anonymous content during credential failures. Protect resolves a predeclared check or returns a setup error. It gates a plain route before body reads, applies http.CrossOriginProtection for unsafe cookie requests and rejects unsafe cookie-authenticated requests with neither Origin nor Sec-Fetch-Site. Applications may add a CSRF token check after bounded form parsing. Never double-charge admission when an authorized route dispatches the same operation. Only a server-issued, invocation-local decision for the same principal and operation can be reused. A protected operation with no verified identity must fail even when called through an unexpected entry point. Werks Call metadata identifies a method. Resource authorization belongs in the typed service.
 
-SSE currently commits headers before middleware and runs the chain once per subscription. Require a Werks admission hook before commitment and a delivery gate for queued SSE and gRPC messages. Reauthorize changes of resource in the handler. Resource denial cancels one call. Credential expiry, rotation or session revocation discards all queued messages for that session and closes its sockets. Require a fresh handshake.
+Wire checks the stream operation in Wrap before Werks commits SSE headers. Its middleware reuses that decision exactly once. Keep resource checks in the handler when a subscription changes objects. Credential expiry cancels the request. Werks also exposes WithStreamDeliveryCheck for queued frames. Shared revocation and discarding all queued messages on rotation remain v1 requirements.
 
 ## Local dispatch
 
-Proposed in Werks rpc for server builds. Invoke a registered query or action in process through the same middleware as HTTP RPC. Preserve the verified context and cancellation. Reject a foreign registry, an unbound procedure or an action during rendering. Keep the existing SSR dispatch path.
+Werks v1.13.1 supports direct invocation of registered queries and actions through the same middleware as HTTP RPC. A binding snapshots one shared registry for each server. Its activated registry exposes form and upload metadata through Descriptor. Procedure is the sealed query and action interface. Streams and uploads have their own typed definitions.
 
 ```go
-type Descriptor interface {
-	Name() string
-	Kind() ProcedureKind
-	descriptor()
-}
-
-type Unary[In, Out any] interface {
-	Descriptor
-	Procedure[In, Out]
-	Call(context.Context, In) (Out, error)
-}
-
-func NewBinding(contract *Registry) *Registry
-func (r *Registry) Descriptor(name string) (Descriptor, bool)
-func Invoke[In, Out any](ctx context.Context, reg Registrar, proc Unary[In, Out], in In) (Out, error)
+func NewBinding(contract Registrar) *Binding
+func (r *Registry) Descriptor(name string) (ProcedureDescriptor, bool)
+func Invoke[In, Out any](ctx context.Context, reg Registrar, proc Procedure[In, Out], in In) (Out, error)
 ```
-
-NewBinding copies declarations into a server-local registration table. Accept descriptors from the exact source contract and bind handlers by descriptor identity without mutating the source metadata. Attach this binding with app.WithRPC. Keep per-server middleware, form actions and handler closures isolated. Resolve a registered form action using Registry.Descriptor.
-
-The proposed portable Descriptor covers QueryDef, ActionDef, StreamDef and UploadDef through a private Werks marker. Preserve the existing sealed Procedure interface. Expose the action created by HandleForm from the registry so the same descriptor covers form and JSON requests. Run method admission for forms and uploads before parsing or spooling input. Keep CSRF and byte limits independent. Unary uses Call to check both Go types at compile time. Invoke dispatches through the registry without calling the client transport.
 
 Package wire. The development server accepts query and action handlers through WithProcedure or WithPublicProcedure. Its Unary constraint combines rpc.Procedure with a typed Call. New builds a private Werks binding. Use Binding().RPCRegistry() with app.WithRPC and Binding() with rpc.Invoke. Protected operations use identity.NewOperation(proc.Name()). Public handlers receive no principal. WithMethod and WithStreamMethod remain proposed.
 
@@ -80,35 +64,41 @@ Package wire. The development server accepts query and action handlers through W
 func WithRegistry(contract *rpc.Registry) Option
 func WithProcedure[In, Out any](proc Unary[In, Out], handler func(context.Context, In) (Out, error), check Admission) Option
 func WithPublicProcedure[In, Out any](proc Unary[In, Out], handler func(context.Context, In) (Out, error)) Option
+func WithStream[In, Out any](proc *rpc.StreamDef[In, Out], handler func(context.Context, In, *rpc.StreamWriter[Out]) error, check Admission) Option
+func WithForm[In, Out any](proc rpc.FormProc[In, Out], decode func(map[string][]string) (In, error), handler func(context.Context, In) (Out, error), check Admission) Option
+func WithUpload[Out any](proc *rpc.UploadDef[Out], handler func(context.Context, rpc.UploadedFile) (Out, error), check Admission) Option
+func (s *Server) FormHandler(name string) (http.Handler, error)
 func (s *Server) Binding() *rpc.Binding
-func WithMethod[In, Out any](proc rpc.Unary[In, Out], method *grpcws.Method[In, Out]) Option
-func WithStreamMethod[In, Out any](proc *rpc.StreamDef[In, Out], method *grpcws.Method[In, Out]) Option
+func WithMethod[In, Out any](proc Unary[In, Out], method grpcws.Method[In, Out]) Option
+func WithStreamMethod[In, Out any](proc *rpc.StreamDef[In, Out], method grpcws.Method[In, Out]) Option
 ```
+
+Mount FormHandler(proc.Name) at the Werks form endpoint. Serve streams and uploads at /_fw/rpc/<name> inside Wrap. The wrapper admits those paths before parsing, holds concurrency until the response ends and cancels at credential expiry. Do not rewrite a different URL into the RPC path after Wrap or mount the binding directly outside Wire. Apply Werks body and memory limits at declaration and WithLimits for concurrency. Independent limits on multipart fields, parts and disk use and per-frame revocation checks remain open.
 
 ## Shared methods
 
-Proposed in Werks rpc/grpcws. Declare a full method name, streaming mode and request and response codecs once in the portable application package. Wasm, native gRPC, server registration and policy adapters consume the same typed descriptor.
+Werks v1.13.1 rpc/grpcws. Declare a full method name, streaming mode and request and response codecs once in the portable application package. Wasm, native gRPC, server registration and policy adapters consume the same typed descriptor.
 
 ```go
-type Mode uint8
+type MethodMode uint8
 
 const (
-	UnaryMode Mode = iota
+	UnaryMode MethodMode = iota
 	ServerStreamMode
 	ClientStreamMode
-	BidiMode
+	BidiStreamMode
 )
 
 type Method[In, Out any] struct {
 	// immutable method and codec metadata
 }
 
-func NewMethod[In, Out any](name string, mode Mode, in Codec[In], out Codec[Out]) (*Method[In, Out], error)
-func (m *Method[In, Out]) Name() string
-func (m *Method[In, Out]) Mode() Mode
+func NewMethod[In, Out any](fullPath string, mode MethodMode, request Codec[In], response Codec[Out]) (Method[In, Out], error)
+func (m Method[In, Out]) FullPath() string
+func (m Method[In, Out]) Mode() MethodMode
 ```
 
-Native protobuf interoperability requires compatible payloads and method paths. The descriptor binds codecs to application types. It cannot make an arbitrary encoding compatible with a protobuf service.
+The [protobuf fixture](../interop/native/protobuf_test.go) covers all four modes with a generated grpc-go client and a typed Werks tunnel against one native service. Native protobuf interoperability requires compatible payloads and method paths. The descriptor binds codecs to application types. It cannot make an arbitrary encoding compatible with a protobuf service.
 
 ## WebSocket tunnel
 
