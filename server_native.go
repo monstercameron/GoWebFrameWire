@@ -13,6 +13,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWire/boundary"
 	"github.com/monstercameron/GoWebFrameWire/internal/access"
 	"github.com/monstercameron/GoWebFrameWire/internal/diagnostic"
+	"github.com/monstercameron/GoWebFrameWire/tunnel"
 )
 
 // Option configures a single server before admission starts.
@@ -20,12 +21,29 @@ type Option func(*config) error
 
 type config struct {
 	rpcConfig
+	bridge   *tunnel.Bridge
 	health   healthConfig
 	boundary func(http.Handler) http.Handler
 	authConfig
 	mapper ErrorMapper
 	delay  time.Duration
 	logger *slog.Logger
+}
+
+// WithTunnel mounts a private routed bridge at /_fw/grpc-ws inside Wrap.
+// Each Server gets an independent proxy and drains it during Shutdown.
+func WithTunnel(cfg tunnel.Config) Option {
+	return func(c *config) error {
+		if c.bridge != nil {
+			return errors.New("wire: duplicate tunnel")
+		}
+		b, err := tunnel.New(cfg)
+		if err != nil {
+			return err
+		}
+		c.bridge = b
+		return nil
+	}
 }
 
 // WithDrainDelay keeps serving during the interval between withdrawing
@@ -97,7 +115,7 @@ func New(opts ...Option) (*Server, error) {
 			return nil, err
 		}
 	}
-	if (c.delegator != nil || len(c.operations) != 0) && c.provider == nil {
+	if (c.bridge != nil || c.delegator != nil || len(c.operations) != 0) && c.provider == nil {
 		return nil, errors.New("wire: protected operations require an authenticator")
 	}
 	for op := range c.limits {
@@ -126,6 +144,20 @@ func New(opts ...Option) (*Server, error) {
 func (s *Server) Wrap(next http.Handler) http.Handler {
 	if s == nil || s.idle == nil || next == nil {
 		return http.HandlerFunc(unavailable)
+	}
+	if b := s.cfg.bridge; b != nil {
+		fallback := next
+		next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/_fw/grpc-ws" {
+				fallback.ServeHTTP(w, r)
+				return
+			}
+			if _, err := s.principal(r.Context()); err != nil {
+				s.writeError(w, r, err)
+				return
+			}
+			b.ServeHTTP(w, r)
+		})
 	}
 	next = s.earlyRPC(next)
 	cookieHandler := boundary.CookieProtection(next)
@@ -233,6 +265,9 @@ func (s *Server) stopAdmission() {
 	if s.stopped {
 		return
 	}
+	if s.cfg.bridge != nil {
+		s.cfg.bridge.BeginDrain()
+	}
 	s.stopped = true
 	close(s.admissionClosed)
 	if len(s.requests) == 0 {
@@ -247,6 +282,11 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	err := s.BeginDrain(ctx)
 	if s == nil || s.idle == nil {
 		return err
+	}
+	if s.cfg.bridge != nil {
+		if drainErr := s.cfg.bridge.Drain(ctx); drainErr != nil {
+			err = errors.Join(err, drainErr)
+		}
 	}
 	if err == nil {
 		select {

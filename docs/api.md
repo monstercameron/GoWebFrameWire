@@ -4,7 +4,7 @@ Design draft. These are proposed Go declarations for discussion. The first tag i
 
 ## Server lifecycle
 
-Package wire. The in-app server wraps a Werks application. It has no upstream routing options. Validate options before accepting traffic. The host retains ownership of listeners, database pools and loggers it provides.
+Package wire. The in-app server wraps a Werks application. Host routing stays in the gateway. A configured gRPC bridge can route registered methods to fixed HTTPS origins. Validate options before accepting traffic. The host retains ownership of listeners, database pools and loggers it provides.
 
 ```go
 type Server struct {
@@ -34,13 +34,13 @@ Package wire. Compose handlers once at startup. The first wrapper enters first a
 ```go
 func Chain(next http.Handler, middleware ...func(http.Handler) http.Handler) http.Handler
 
-func WithTunnel(server *grpcws.Server) Option
+func WithTunnel(cfg tunnel.Config) Option
 func (s *Server) Protect(op identity.Operation, next http.Handler) (http.Handler, error)
 func (s *Server) Authenticate(ctx context.Context, credential identity.Credential, audience string) (context.Context, error)
 func (s *Server) Delegate(ctx context.Context, grantID string) (context.Context, error)
 ```
 
-Build a fresh binding per server from shared declarations before registering handlers. WithRegistry makes New validate and freeze a private dispatch snapshot including admission middleware. WithTunnel remains a proposal for a separate typed tunnel. Reject missing handlers, foreign bindings, duplicate policy owners and undeclared operations. Validate all options before activation. A failed build discards the private binding and leaves the source registry reusable. A successful build rejects late mutations to that binding. No server writes to the shared contract.
+Build a fresh binding per server from shared declarations before registering handlers. WithRegistry makes New validate and freeze a private dispatch snapshot including admission middleware. WithTunnel reserves /_fw/grpc-ws, requires WithAuthenticator and gives each server its own drainable bridge. Reject missing handlers, foreign bindings, duplicate policy owners and undeclared operations. Validate all options before activation. A failed build discards the private binding and leaves the source registry reusable. A successful build rejects late mutations to that binding. No server writes to the shared contract.
 
 Werks v1.13.1 routes HTTP, forms, SSE, SSR, batch and Invoke through the same active binding. Refuse to serve an unactivated binding. Two servers built in parallel from one contract must retain different handlers and policies.
 
@@ -102,7 +102,9 @@ The [protobuf fixture](../interop/native/protobuf_test.go) covers all four modes
 
 ## WebSocket tunnel
 
-Proposed in Werks rpc/grpcws. Prefer HTTP/2 Extended CONNECT on Go 1.28 with HTTP/1.1 Upgrade as fallback. Select a mutually supported subprotocol. A browser chooses its handshake, so verify the negotiated protocol in a real connection.
+**Implemented fallback on main.** [tunnel.Config](../tunnel/tunnel_native.go) binds full method names to HTTPS origins. Each OPEN requires an explicit identity outcome and a new service credential. A protected [integration test](../tunnel/lifecycle_native_test.go) checks cancellation at the HTTP/2 backend, separate trace parents and refusal during drain. Use a host allowlist and preserve the external scheme and host over TLS. The same-origin HTTP/1.1 handshake requires Origin and grpc-ws.v1. Keep method authorization, delegated audience and resource verification at the service.
+
+**Remaining Werks integration.** Prefer HTTP/2 Extended CONNECT on Go 1.28 with HTTP/1.1 Upgrade as fallback. Select a mutually supported subprotocol. A browser chooses its handshake, so verify the negotiated protocol in a real connection.
 
 ```go
 type Target struct {
