@@ -1,7 +1,8 @@
 # Deferred developer and operator pilots
 
-**Decision date:** 2026-12-20  
-**Scope:** Wire issues [#79](https://github.com/monstercameron/GoWebFrameWire/issues/79), [#80](https://github.com/monstercameron/GoWebFrameWire/issues/80), [#81](https://github.com/monstercameron/GoWebFrameWire/issues/81) and [#84](https://github.com/monstercameron/GoWebFrameWire/issues/84).  
+**Decision date:** 2026-12-20
+
+**Scope:** Wire issues [#79](https://github.com/monstercameron/GoWebFrameWire/issues/79), [#80](https://github.com/monstercameron/GoWebFrameWire/issues/80), [#81](https://github.com/monstercameron/GoWebFrameWire/issues/81) and [#84](https://github.com/monstercameron/GoWebFrameWire/issues/84).
 **Decision:** Stop before adding a Wire API. Keep all four experiments outside the v1 release gate.
 
 These are H-track research items in the delivery plan. The checks below establish the current Wire boundary and existing executable evidence; they do not claim that a recorded development session, generated CLI workflow, browser action explorer or operations MCP pilot has run end to end.
