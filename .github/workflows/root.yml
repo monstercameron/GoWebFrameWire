@@ -1,0 +1,40 @@
+name: Check the Wire module
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  root:
+    runs-on: ubuntu-latest
+    env:
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify standalone module
+        run: |
+          go version
+          go mod verify
+          go mod tidy -diff
+          go list -m all
+          test -z "$(go list -m -f '{{if .Replace}}{{.Path}}{{end}}' all)"
+          test -z "$(go list -deps -test -f '{{if and .Module (not .Module.Main)}}{{.ImportPath}}{{end}}' ./...)"
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go build ./...
+          go test -race -count=1 ./...
+      - name: Verify portable code
+        env:
+          GOOS: js
+          GOARCH: wasm
+        run: |
+          go vet ./...
+          go build ./...

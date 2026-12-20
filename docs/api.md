@@ -1,6 +1,6 @@
 # GoWebFrameWire API proposal
 
-Design draft. These are proposed Go declarations for discussion. No Wire package is available to import. Each section names its package. Opaque types stand for implementation details.
+Design draft. These are proposed Go declarations for discussion. Only wire.Chain is implemented in the development module. Each section names its package. Opaque types stand for implementation details.
 
 ## Server lifecycle
 
