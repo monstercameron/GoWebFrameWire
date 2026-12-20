@@ -55,6 +55,8 @@ Use [`dependency.Do`](dependency/retry.go) only at the initiating dependency cal
 
 Use [operator.New](docs/api.md#operator-monitor) for a private JSON snapshot and bounded live updates. It requires a declared operation, a current session revision and an application-specific operator check. The monitor reports dependency health, request and SSE counts, optional RPC and render pressure, and recent delegated activity for the operator's tenant. Keep public readiness probes separate.
 
+The [console example](examples/console/) uses Werks and Widgets to display the typed operator stream and review local draft suggestions. Its Chromium test checks a live access revocation and the apply, undo and redo controls under a strict content security policy.
+
 ## Metrics, tracing and audit on main
 
 Pass `wire.WithRPCMetrics(rpc.NewMetricsRegistry())` to `wire.New` and keep the registry to inspect completed calls and in-flight counts. For SSR, create a separate [render registry](metrics/observer_native.go) with `metrics.New("feed")` and pass `app.WithObserver(registry.Observer("feed"))` to the Werks handler. Use fixed labels. Unregistered names share one bucket. Restrict snapshots to authorized operators.

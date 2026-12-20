@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-draft.32
+
+- Add an isolated Werks and Widgets console with a live operator dashboard, reviewed local draft changes, undo and redo, and a Chromium test of session revocation under a strict content security policy.
+
 ## 0.1.0-draft.31
 
 - Add authenticated per-app JSON and live operator snapshots with revocation checks, bounded subscriptions and tenant-filtered delegated activity.

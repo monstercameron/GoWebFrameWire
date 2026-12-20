@@ -107,7 +107,7 @@ jobs:
         shell: bash
         run: |
           while IFS=$'\t' read -r dir module_path go_version; do
-            if [[ "$dir" != . && "$dir" != interop/contracts ]]; then
+            if [[ "$dir" != . && "$dir" != interop/contracts && "$dir" != examples/console ]]; then
               continue
             fi
             echo "Checking Wasm portability for $module_path ($dir)"
