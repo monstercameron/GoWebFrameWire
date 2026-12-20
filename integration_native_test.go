@@ -69,6 +69,7 @@ func TestRouteInvokesBoundProcedureOnce(t *testing.T) {
 	}
 	var out bytes.Buffer
 	var calls, checks int
+	quota := new(streamQuota)
 	handler := func(ctx context.Context, n int) (int, error) {
 		if _, ok := identity.From(ctx); !ok {
 			t.Error("handler lost verified user")
@@ -85,7 +86,7 @@ func TestRouteInvokesBoundProcedureOnce(t *testing.T) {
 		wire.WithLogger(slog.New(slog.NewJSONHandler(&out, nil))),
 		wire.WithAuthenticator("web-app", &authResult{principal: authPrincipal(), outcome: identity.Allow()}),
 		wire.WithProcedure(q, handler, func(context.Context, identity.Principal) identity.Outcome { checks++; return identity.Allow() }),
-		wire.WithLimits(op, wire.WithConcurrency(limiter), wire.WithTimeout(time.Minute)),
+		wire.WithLimits(op, wire.WithConcurrency(limiter), wire.WithTimeout(time.Minute), wire.WithQuota(wire.PerSubject, quota)),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -112,6 +113,9 @@ func TestRouteInvokesBoundProcedureOnce(t *testing.T) {
 	server.Wrap(route).ServeHTTP(w, r)
 	if err := server.Shutdown(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+	if got := quota.calls.Load(); got != 1 {
+		t.Errorf("HTTP to RPC quota debits = %d, want 1", got)
 	}
 	if checks != 1 || calls != 1 || limiter.InFlight() != 0 || w.Code != http.StatusNoContent {
 		t.Fatalf("got checks=%d calls=%d pending=%d code=%d", checks, calls, limiter.InFlight(), w.Code)

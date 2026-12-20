@@ -49,6 +49,45 @@ func TestProtectedStreamAdmissionDenialPrecedesHeaders(t *testing.T) {
 	}
 }
 
+func TestStreamSetupTimeoutPrecedesHeaders(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reg := rpc.NewRegistry()
+		stream := rpc.Stream[string, string](reg, "feed.live")
+		op := admissionTestOperation(t, stream.Name())
+		pool := rpc.NewConcurrencyLimiter(rpc.ConcurrencyConfig{MaxInFlight: 1, MaxQueue: 1, QueueTimeout: time.Minute})
+		release, err := pool.Acquire(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		server, err := wire.New(wire.WithRegistry(reg),
+			wire.WithAuthenticator("web-app", &authResult{principal: authPrincipal(), outcome: identity.Allow()}),
+			wire.WithLimits(op, wire.WithTimeout(time.Second), wire.WithConcurrency(pool)),
+			wire.WithStream(stream, func(context.Context, string, *rpc.StreamWriter[string]) error {
+				t.Error("timed-out subscription reached handler")
+				return nil
+			}, func(ctx context.Context, _ identity.Principal) identity.Outcome {
+				if _, ok := ctx.Deadline(); !ok {
+					t.Error("missing stream admission deadline")
+				}
+				<-time.After(300 * time.Millisecond)
+				return identity.Allow()
+			}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodPost, "/_fw/rpc/feed.live", nil)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer fixture")
+		w := httptest.NewRecorder()
+		start := time.Now()
+		server.Wrap(server.Binding().HTTPHandler()).ServeHTTP(w, r)
+		if w.Code != 504 || w.Flushed || time.Since(start) != time.Second || pool.InFlight() != 1 {
+			t.Fatalf("got %d, flushed %t, elapsed %v, slots %d", w.Code, w.Flushed, time.Since(start), pool.InFlight())
+		}
+	})
+}
+
 func TestProtectedStreamPropagatesRequestCancellation(t *testing.T) {
 	contract := rpc.NewRegistry()
 	stream := rpc.Stream[string, string](contract, "feed.live")
@@ -130,7 +169,7 @@ func TestProtectedStreamSingleAdmissionAndExpiry(t *testing.T) {
 		var finished error
 		server, err := wire.New(wire.WithRegistry(contract),
 			wire.WithAuthenticator("web-app", &authResult{principal: user, outcome: identity.Allow()}),
-			wire.WithLimits(op, wire.WithQuota(wire.PerSubject, quota)),
+			wire.WithLimits(op, wire.WithQuota(wire.PerSubject, quota), wire.WithTimeout(50*time.Millisecond)),
 			wire.WithStream(stream, func(ctx context.Context, _ string, _ *rpc.StreamWriter[string]) error {
 				<-ctx.Done()
 				finished = ctx.Err()

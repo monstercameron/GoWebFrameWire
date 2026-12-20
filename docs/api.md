@@ -58,10 +58,13 @@ func (r *Registry) Descriptor(name string) (ProcedureDescriptor, bool)
 func Invoke[In, Out any](ctx context.Context, reg Registrar, proc Procedure[In, Out], in In) (Out, error)
 ```
 
-Package wire. The development server accepts query and action handlers through WithProcedure or WithPublicProcedure. Its Unary constraint combines rpc.Procedure with a typed Call. New builds a private Werks binding. Use Binding().RPCRegistry() with app.WithRPC and Binding() with rpc.Invoke. Protected operations use identity.NewOperation(proc.Name()). Public handlers receive no principal. WithMethod and WithStreamMethod remain proposed.
+Package wire. The development server accepts query and action handlers through WithProcedure or WithPublicProcedure. Its Unary constraint combines rpc.Procedure with a typed Call. New builds a private Werks binding. Use `app.New(mux, s.SSROptions()...)` before other render setup hooks and `s.Binding()` with rpc.Invoke. Protected operations use identity.NewOperation(proc.Name()). Public handlers receive no principal. WithMethod and WithStreamMethod remain proposed.
+
+Werks v1.14.2 passes the registry alone into rendering, which loses the binding needed to resolve shared declarations. It also marks only GET renders as read-only. SSROptions restores the active binding and read-only dispatch through app.WithSetup. Queries inherit verified identity, peer and request ID through the context. Raw credentials are excluded from the synthetic render request. Wrap independently refuses RPC actions on GET and HEAD. Keep the adapter until Werks passes the binding and marks every render read-only. See the [buffered, HEAD and deferred render tests](../render_dispatch_native_test.go).
 
 ```go
 func WithRegistry(contract *rpc.Registry) Option
+func (s *Server) SSROptions() []app.Option
 func WithProcedure[In, Out any](proc Unary[In, Out], handler func(context.Context, In) (Out, error), check Admission) Option
 func BindAdmission[In, Out any](s *Server, proc Unary[In, Out]) (func(context.Context, func(context.Context) error) error, error)
 func WithPublicProcedure[In, Out any](proc Unary[In, Out], handler func(context.Context, In) (Out, error)) Option
@@ -76,7 +79,9 @@ func WithStreamMethod[In, Out any](proc *rpc.StreamDef[In, Out], method grpcws.M
 
 BindAdmission validates an exact protected declaration at startup. Use the returned function when an adapter must check identity, permissions and limits before preparing a request. Its callback can call rpc.Invoke with the admitted context once for the same operation without a second charge. Return before waiting for a human decision. Admit each continuation separately.
 
-Mount FormHandler(proc.Name) at the Werks form endpoint. Serve streams and uploads at /_fw/rpc/<name> inside Wrap. The wrapper admits those paths before parsing, holds concurrency until the response ends and cancels at credential expiry. Do not rewrite a different URL into the RPC path after Wrap or mount the binding directly outside Wire. Apply Werks body and memory limits at declaration and WithLimits for concurrency. Independent limits on multipart fields, parts and disk use and per-frame revocation checks remain open.
+Mount FormHandler(proc.Name) at the Werks form endpoint. Serve streams and uploads at /_fw/rpc/<name> inside Wrap. The wrapper admits those paths before parsing, holds concurrency until the response ends and cancels at credential expiry. Do not rewrite a different URL into the RPC path after Wrap or mount the binding directly outside Wire.
+
+Set rpc.WithMaxUploadBytes and rpc.WithMaxUploadMemory at declaration. The memory threshold controls file spooling. Allow extra memory for fields and metadata. Set Go's process-wide `GODEBUG=multipartmaxparts=64` at startup for a 64-part ceiling. Share a Werks concurrency limiter across handlers using one spool volume. Budget at least the maximum body size times simultaneous uploads for file content, plus filesystem overhead. Use a dedicated temporary volume for a hard disk quota. Wire does not impose independent per-route part or disk limits. The [spooling test](../upload_bounds_native_test.go) exercises overflow, contention, and cleanup.
 
 ## Shared methods
 
@@ -203,7 +208,9 @@ func WithTimeout(d time.Duration) LimitOption
 
 WithRate calls Werks Allow with a local key. WithQuota uses a shared atomic provider for fleet limits. All keys include app and operation. PerClient uses the verified peer address for anonymous operations, including login. PerTenant adds the verified tenant. PerSubject extends PerTenant with issuer and subject. PerAgent also adds the verified client ID. Fail closed if a required dimension or provider is missing. Charge once at the service. Reject duplicate rate rules for one scope.
 
-WithConcurrency reserves local capacity through handler completion. WithTimeout bounds unary work or stream admission including queue time. A shorter parent deadline always wins. Keep stream lifetime separate. Require a finite unary timeout for protected calls. Configure retries only in the initiating client.
+For anonymous login use WithPublicProcedure with a PerClient rate or quota. Configure the application audience through WithAuthenticator and install WithBoundary or app.ResolvePeer. New rejects identity-based scopes on public procedures. Missing peers fail closed before debit. Public handlers never receive an authenticated principal.
+
+WithConcurrency reserves local capacity through handler completion. Share one limiter across procedures that use the same upstream. WithTimeout bounds unary work or Wire stream admission including queue time. A shorter parent deadline always wins. The stream setup budget ends when Wire admits the subscription. Werks separately bounds its pre-header callback. Request cancellation and credential expiry still end the stream. Configure retries only in the initiating client.
 
 ## Identity and access
 

@@ -26,13 +26,19 @@ func WithStream[In, Out any](proc *rpc.StreamDef[In, Out], handler func(context.
 			c.activeSSE = new(atomic.Int64)
 		}
 		active := c.activeSSE
-		return c.register(name, check, false, true, func(b *rpc.Binding) http.Handler {
+		if err := c.register(name, check, false, true, func(b *rpc.Binding) http.Handler {
 			rpc.HandleStream(b, proc, func(ctx context.Context, in In, w *rpc.StreamWriter[Out]) error {
 				active.Add(1)
 				defer active.Add(-1)
 				return handler(ctx, in, w)
 			})
 			return nil
-		})
+		}); err != nil {
+			return err
+		}
+		p := c.procedures[name]
+		p.stream = true
+		c.procedures[name] = p
+		return nil
 	}
 }

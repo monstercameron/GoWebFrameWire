@@ -10,7 +10,7 @@ The [v1.0 acceptance plan](docs/v1.md) is the release checklist. Start with [Wer
 
 ### The same feed with and without Wire
 
-These fragments adapt Werks' [shared feed procedures](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/examples/06-fullstack-rpc-ssr/shared/rpc.go) and [server registration pattern](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/examples/06-fullstack-rpc-ssr/server/main.go). Assume the application supplies a configured `mux`, trusted `appAudience`, handlers, assets, providers and policy. The `wire` names and `rpc.NewBinding` are proposals. Use the feed example’s types in a two-operation registry. Assume `mayReadFeed` and `maySubscribe` are app-supplied method checks and the handlers already guard their resources.
+These fragments adapt Werks' [shared feed procedures](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/examples/06-fullstack-rpc-ssr/shared/rpc.go) and [server registration pattern](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/examples/06-fullstack-rpc-ssr/server/main.go). Assume the application supplies a configured `mux`, trusted `appAudience`, handlers, assets, providers and policy. Use the feed example’s types in a two-operation registry. Assume `mayReadFeed` and `maySubscribe` are app-supplied method checks and the handlers already guard their resources.
 
 **Werks today**
 
@@ -26,17 +26,21 @@ return app.ListenAndServeContext(ctx, addr, handler)
 **With Wire handling identity and admission**
 
 ```go
-binding := rpc.NewBinding(shared.RPC)
-a := app.New(mux, app.WithRPC(binding))
-rpc.Handle(a, shared.LoadFeed, loadFeed)
-rpc.HandleStream(a, shared.LiveEvents, liveEvents)
+read, err := identity.NewOperation(shared.LoadFeed.Name())
+if err != nil {
+	return err
+}
+live, err := identity.NewOperation(shared.LiveEvents.Name())
+if err != nil {
+	return err
+}
 w, err := wire.New(
-	wire.WithRegistry(a),
+	wire.WithRegistry(shared.RPC),
 	wire.WithAuthenticator(appAudience, authenticator),
-	wire.WithAdmission(shared.LoadFeed, mayReadFeed),
-	wire.WithAdmission(shared.LiveEvents, maySubscribe),
-	wire.WithLimits(shared.LiveEvents, wire.WithTimeout(2*time.Second)),
-	wire.WithLimits(shared.LoadFeed,
+	wire.WithProcedure(shared.LoadFeed, loadFeed, mayReadFeed),
+	wire.WithStream(shared.LiveEvents, liveEvents, maySubscribe),
+	wire.WithLimits(live, wire.WithTimeout(2*time.Second)),
+	wire.WithLimits(read,
 		wire.WithRate(wire.PerSubject, rateLimiter),
 		wire.WithConcurrency(concurrencyLimiter),
 		wire.WithTimeout(2*time.Second)),
@@ -46,11 +50,12 @@ if err != nil {
 	return err
 }
 
+a := app.New(mux, w.SSROptions()...)
 handler := a.Handler(app.WithAssets(files))
 return app.ListenAndServeContext(ctx, addr, w.Wrap(handler))
 ```
 
-Register every reachable handler before `wire.New`. Each instance gets its own binding. The shared declarations stay unchanged. `WithRegistry` installs admission once and seals the inventory using proposed Werks hooks. `w.Wrap` records the identity outcome. Explicitly public procedures use `WithPublic` and can serve anonymous visitors. Reserve `rpc.PublicCacheable` for identity-independent output. [RPC middleware](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/rpc/server_native.go#L41-L56) gets a `*rpc.Call` and decoded input as `any`. Map name and kind to a validated registration in this app. Check method access, quotas and time there, including SSR and each batch entry. A request ID or submitted post ID proves no access to a post. [Typed handlers](#one-policy-across-transports) enforce resource checks. This short example omits the [production drain sequence](#rolling-updates-and-shutdown).
+Pass all handlers to `wire.New`. Each instance gets its own binding. The shared declarations stay unchanged. `WithRegistry` installs admission once and seals the inventory on the active binding. `w.Wrap` records the identity outcome. Explicitly public procedures use `WithPublicProcedure` and can serve anonymous visitors. Reserve `rpc.PublicCacheable` for identity-independent output. [RPC middleware](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/rpc/server_native.go#L41-L56) gets a `*rpc.Call` and decoded input as `any`. Map name and kind to a validated registration in this app. Check method access, quotas and time there, including SSR and each batch entry. A request ID or submitted post ID proves no access to a post. [Typed handlers](#one-policy-across-transports) enforce resource checks. This short example omits the [production drain sequence](#rolling-updates-and-shutdown).
 
 ### API conventions
 
@@ -59,7 +64,7 @@ Follow the [Werks API naming guide](https://github.com/monstercameron/GoWebFrame
 | When a developer wants to… | Proposed spelling | Convention |
 | --- | --- | --- |
 | Create an instance | `wire.New(opts ...Option) (*Server, error)` | Use `New` for the primary object and `With…` for options. Validate incompatible settings at construction. |
-| Configure a procedure | `wire.WithLimits(shared.LoadFeed, wire.WithTimeout(2*time.Second))` | Use the proposed sealed Werks descriptor. Keep policy registration local to the server instance. |
+| Configure a procedure | `wire.WithLimits(read, wire.WithTimeout(2*time.Second))` | Derive the operation from the declared procedure name. Keep policy registration local to the server instance. |
 | Read the verified identity | `principal, ok := identity.From(ctx)` | Follow `router.From(ctx)` for context lookups. Handle an absent identity explicitly. |
 | Use typed storage | `store.Reader[shared.Post]` | Accept a scoped collection from a provider. Put the application type on the collection once. |
 | Load a cached value | `posts.Load(ctx, key, ttl, fetch)` | Put context first, then values, then the callback, then any variadic `opts`. |

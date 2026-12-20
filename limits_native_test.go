@@ -94,6 +94,7 @@ func TestWithLimitsValidation(t *testing.T) {
 		{"duplicate quota scope", []Option{WithLimits(op, WithQuota(PerTenant, quota), WithQuota(PerTenant, quota))}, true},
 		{"nil rate", []Option{WithLimits(op, WithRate(PerClient, nil))}, true},
 		{"nil quota", []Option{WithLimits(op, WithQuota(PerTenant, nil))}, true},
+		{"typed nil quota", []Option{WithLimits(op, WithQuota(PerTenant, quotaFunc(nil)))}, true},
 		{"invalid scope", []Option{WithLimits(op, WithQuota(Scope(99), quota))}, true},
 		{"invalid timeout", []Option{WithLimits(op, WithTimeout(0))}, true},
 		{"duplicate timeout", []Option{WithLimits(op, WithTimeout(time.Second), WithTimeout(time.Second))}, true},
