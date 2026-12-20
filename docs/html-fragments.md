@@ -62,7 +62,7 @@ The enhanced endpoint selects the destination in the response. Omitting the form
 
 ## Framework boundaries
 
-**Werks** renders typed `h.Node` values with request locale, escaped text, scoped identity and CSS collection. [Boost frames](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.1/app/boost_native.go#L115-L155) use a Werks-specific wrapper and CSS payload. [RenderNodeSSR](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.1/app/ssr.go#L283-L310) can append persistence data. Wire calls the public `(*app.App).RenderFragment` in Werks v1.13.1 to omit document state by construction. Keep Boost and the JSON auto bridge compatible with their existing clients.
+**Werks** renders typed `h.Node` values with request locale, escaped text, scoped identity and CSS collection. [Boost frames](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.1/app/boost_native.go#L115-L155) use a Werks-specific wrapper and CSS payload. [RenderNodeSSR](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.1/app/ssr.go#L283-L310) can append persistence data. Wire calls the public `(*app.App).RenderFragment` in Werks v1.14.2 to omit document state by construction. Keep Boost and the JSON auto bridge compatible with their existing clients.
 
 **Wire** offers independent, optional [htmx](api.md#htmx) and [HTMLeX](api.md#htmlex) packages. Share only rendering and HTTP safety logic internally. Use `net/http`, `html/template` where appropriate for fixed wrappers, and public Werks APIs. No global detection middleware, runtime fork or provider dependency in Werks core.
 

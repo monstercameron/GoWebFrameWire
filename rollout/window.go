@@ -72,7 +72,7 @@ func (w Window) Wrap(next http.Handler, now func() time.Time) (http.Handler, err
 			next.ServeHTTP(rw, r)
 			return
 		}
-		// Werks v1.13.1 checks a static list on selected paths and always accepts
+		// Werks v1.14.2 checks a static list on selected paths and always accepts
 		// missing headers. Keep this time-dependent rejection byte-compatible.
 		rw.Header().Set("X-FW-Reload-Max", "1")
 		rw.Header().Set("Retry-After", "1")

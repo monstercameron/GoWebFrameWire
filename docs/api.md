@@ -42,7 +42,7 @@ func (s *Server) Delegate(ctx context.Context, grantID string) (context.Context,
 
 Build a fresh binding per server from shared declarations before registering handlers. WithRegistry makes New validate and freeze a private dispatch snapshot including admission middleware. WithTunnel reserves /_fw/grpc-ws, requires WithAuthenticator and gives each server its own drainable bridge. Reject missing handlers, foreign bindings, duplicate policy owners and undeclared operations. Validate all options before activation. A failed build discards the private binding and leaves the source registry reusable. A successful build rejects late mutations to that binding. No server writes to the shared contract.
 
-Werks v1.13.1 routes HTTP, forms, SSE, SSR, batch and Invoke through the same active binding. Refuse to serve an unactivated binding. Two servers built in parallel from one contract must retain different handlers and policies.
+Werks v1.14.2 routes HTTP, forms, SSE, SSR, batch and Invoke through the same active binding. Refuse to serve an unactivated binding. Two servers built in parallel from one contract must retain different handlers and policies.
 
 Wrap preserves the identity result for downstream decisions. Public endpoints can serve anonymous content during credential failures. Protect resolves a predeclared check or returns a setup error. It gates a plain route before body reads, applies http.CrossOriginProtection for unsafe cookie requests and rejects unsafe cookie-authenticated requests with neither Origin nor Sec-Fetch-Site. Applications may add a CSRF token check after bounded form parsing. Never double-charge admission when an authorized route dispatches the same operation. Only a server-issued, invocation-local decision for the same principal and operation can be reused. A protected operation with no verified identity must fail even when called through an unexpected entry point. Werks Call metadata identifies a method. Resource authorization belongs in the typed service.
 
@@ -50,7 +50,7 @@ Wire checks the stream operation in Wrap before Werks commits SSE headers. Its m
 
 ## Local dispatch
 
-Werks v1.13.1 supports direct invocation of registered queries and actions through the same middleware as HTTP RPC. A binding snapshots one shared registry for each server. Its activated registry exposes form and upload metadata through Descriptor. Procedure is the sealed query and action interface. Streams and uploads have their own typed definitions.
+Werks v1.14.2 supports direct invocation of registered queries and actions through the same middleware as HTTP RPC. A binding snapshots one shared registry for each server. Its activated registry exposes form and upload metadata through Descriptor. Procedure is the sealed query and action interface. Streams and uploads have their own typed definitions.
 
 ```go
 func NewBinding(contract Registrar) *Binding
@@ -77,7 +77,7 @@ Mount FormHandler(proc.Name) at the Werks form endpoint. Serve streams and uploa
 
 ## Shared methods
 
-Werks v1.13.1 rpc/grpcws. Declare a full method name, streaming mode and request and response codecs once in the portable application package. Wasm, native gRPC, server registration and policy adapters consume the same typed descriptor.
+Werks v1.14.2 rpc/grpcws. Declare a full method name, streaming mode and request and response codecs once in the portable application package. Wasm, native gRPC, server registration and policy adapters consume the same typed descriptor.
 
 ```go
 type MethodMode uint8
@@ -144,7 +144,7 @@ func (g *Gateway) Shutdown(ctx context.Context) error
 
 Reject in-process middleware options on gateway routes. Use a TLS ingress verified for Extended CONNECT on each hop. The gateway returns 503 for a host without healthy targets. Remain ready while another host is routable unless draining. Report per-host limits and pressure only to authorized operators.
 
-Wire delegates peer resolution to Werks v1.13.1 app.ResolvePeer. Use wire.WithBoundary to validate the incoming host and public origin before authentication and routing. Integrated boundary denials get request IDs and completion logs. Use boundary.New outside Wrap for independent composition if you handle rejected requests separately. Choose one installation.
+Wire delegates peer resolution to Werks v1.14.2 app.ResolvePeer. Use wire.WithBoundary to validate the incoming host and public origin before authentication and routing. Integrated boundary denials get request IDs and completion logs. Use boundary.New outside Wrap for independent composition if you handle rejected requests separately. Choose one installation.
 
 ```go
 // Package wire
@@ -401,7 +401,7 @@ Wire derives app.WithCacheScope from verified identity and authorization revisio
 
 ## HTML fragments
 
-Werks v1.13.1 renders an isolated subtree with (*app.App).RenderFragment. Wire uses the returned HTML and CSS without document state. Package fragment negotiates the HTTP response before application code invokes an action.
+Werks v1.14.2 renders an isolated subtree with (*app.App).RenderFragment. Wire uses the returned HTML and CSS without document state. Package fragment negotiates the HTTP response before application code invokes an action.
 
 ```go
 type Variant uint8

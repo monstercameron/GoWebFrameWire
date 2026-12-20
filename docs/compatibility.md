@@ -16,7 +16,7 @@ Werks owns its hooks and shared RPC contracts; Wire owns its adapters and
 provider-neutral contracts; provider modules own their backend details.
 
 The `v0.1.0-draft.3` tag provides `wire.Chain`. The development server uses
-Werks v1.13.1. The [contract fixtures](upstream-fixtures.md) distinguish
+Werks v1.14.2. The [contract fixtures](upstream-fixtures.md) distinguish
 tested hooks from integration work still required. The [native peer](../interop/native/)
 and [browser ingress](../interop/ingress/) test separate transport paths.
 Passing both does not establish end-to-end feed delivery.

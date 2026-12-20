@@ -85,7 +85,7 @@ The [Werks v1.10.0 WebSocket handshake](https://github.com/monstercameron/GoWebF
 
 ## Retired builds
 
-Keep the [HTTP 426 contract](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/app/rolling_deploy_native.go#L115-L137). Werks v1.13.1 sends `fw-build` metadata on each build-aware Wasm OPEN, including reused sockets, and on build-aware native calls. Use it only for compatibility. Accept current and tolerated builds. Give legacy peers missing this field an explicit compatibility window.
+Keep the [HTTP 426 contract](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/app/rolling_deploy_native.go#L115-L137). Werks v1.14.2 sends `fw-build` metadata on each build-aware Wasm OPEN, including reused sockets, and on build-aware native calls. Use it only for compatibility. Accept current and tolerated builds. Give legacy peers missing this field an explicit compatibility window.
 
 [The routed retirement test](tunnel/rollout_native_test.go) exercises a write before and after expiry on the same socket. The authenticated service checks the window before running the method. The second call reaches the service and receives reload trailers. Further calls fail locally. Existing long-lived subscriptions still need a separate retirement check.
 

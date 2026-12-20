@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-draft.14
+
+- Use Werks v1.14.2 for the server and transport peers to preserve early replies. Retain the independent v1.13.1 contract probe.
+- Check the routed gRPC response media type, HTTP result and terminal status without buffering messages. Reject conflicting or missing status.
+
 ## 0.1.0-draft.13
 
 - Collect bounded Werks SSR outcomes and durations. Settle RPC metrics even when a handler panics.
