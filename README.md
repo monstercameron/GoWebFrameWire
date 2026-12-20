@@ -59,6 +59,8 @@ For private pages, use [`render.WithPrivateScope`](render/scope_native.go) with 
 
 ## SQL pagination on main
 
+The optional [SQL module](providers/sql/README.md) contains PostgreSQL, MySQL and file-backed SQLite adapters, explicit migrations and a shared feed repository. Its drivers stay out of the root module.
+
 Configure [`store.ReaderConfig`](store/store.go) with two ordered list statements. For example, the first page can use `WHERE tenant = ? ORDER BY id LIMIT ?`. Set `ListAfterSQL` to the same selection with `WHERE tenant = ? AND id > ? ORDER BY id LIMIT ?` and return the last ID from `AfterArgs`. Use the driver's parameter syntax. Both queries must apply the same authorization filters. The reader verifies the cursor against the tenant, principal scope, query, order and expiry before issuing continuation SQL.
 
 ## Testing on main

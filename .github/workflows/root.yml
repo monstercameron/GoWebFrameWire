@@ -9,6 +9,46 @@ permissions:
   contents: read
 
 jobs:
+  databases:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: wire_test
+          POSTGRES_USER: wire
+          POSTGRES_PASSWORD: wire_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U wire -d wire_test"
+          --health-interval 5s --health-timeout 5s --health-retries 15
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: wire_ci_root
+          MYSQL_USER: wire
+          MYSQL_PASSWORD: wire_ci
+          MYSQL_DATABASE: wire_test
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -u wire -pwire_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 24
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - name: Exercise disposable SQL servers and file-backed SQLite
+        env:
+          GOWORK: 'off'
+          GOTOOLCHAIN: go1.28rc1
+          WIRE_POSTGRES_DSN: postgres://wire:wire_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/wire_test?sslmode=disable
+          WIRE_MYSQL_DSN: wire:wire_ci@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/wire_test
+          WIRE_TEST_MIGRATIONS: '1'
+        run: go -C providers/sql test -count=1 -timeout=120s -v ./...
   modules:
     runs-on: ubuntu-latest
     env:
