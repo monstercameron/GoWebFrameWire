@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
@@ -93,5 +94,18 @@ func TestQueryToolScopeAndSafeErrors(t *testing.T) {
 	}
 	if !errors.Is(safeToolError(context.Background(), context.DeadlineExceeded), context.DeadlineExceeded) {
 		t.Fatal("safeToolError() did not preserve downstream deadline")
+	}
+}
+
+func TestQueryToolResultLimit(t *testing.T) {
+	if err := checkResult(context.Background(), struct {
+		Value string `json:"value"`
+	}{Value: strings.Repeat("x", maxToolResultBytes-32)}); err != nil {
+		t.Fatalf("checkResult() for bounded value = %v, want nil", err)
+	}
+	if err := checkResult(context.Background(), struct {
+		Value string `json:"value"`
+	}{Value: strings.Repeat("x", maxToolResultBytes)}); err == nil {
+		t.Fatal("checkResult() for oversized value = nil, want limit error")
 	}
 }
