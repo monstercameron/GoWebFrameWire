@@ -7,6 +7,7 @@ developer can predict how to use it and a maintainer can test every guarantee.
 ## Before changing anything
 
 1. Read the [README](README.md) and the relevant section of [ideas.md](ideas.md).
+   Check the [v1.0 acceptance plan](docs/v1.md) for ownership and release proof.
    For transport work, read [PROTOCOLS.md](PROTOCOLS.md). Treat sketches as
    proposals until working code and tests establish the behavior.
 2. Check the working tree, installed Go version and affected modules. Preserve
@@ -77,6 +78,10 @@ tokens, accessible controls and localized labels.
 
 ## Middleware and protocol behavior
 
+- Keep in-process policy in Wire and host routing in the gateway. Configure
+  Werks' resilience primitives and health endpoints through public hooks.
+  Keep CLI operations under `fw`. Prefer HTTP/2 Extended CONNECT on Go 1.28.
+  Record HTTP/1.1 fallback separately in tests.
 - Compose [middleware](ideas.md#programmable-middleware-flows) at startup with
   `func(http.Handler) http.Handler` and `http.ServeMux`. The first wrapper
   enters first and exits last. Call the next handler once or respond and

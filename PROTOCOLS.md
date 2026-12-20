@@ -2,17 +2,17 @@
 
 **Draft for discussion · 20 December 2026**
 
-This is a proposal for Wire based on GoWebFrameWerks 1.9.0. Wire has no implementation yet.
+Design only. The baseline is Werks v1.10.0. See the [required Werks changes](docs/v1.md#a-fix-werks-first) before relying on proposed hooks.
 
 ## One contract for browser and server
 
 An application owns a portable Go package containing its request, response and event types. Wasm, native clients and Go handlers import it directly. Keep database models, secrets and server-only dependencies outside that package. Widgets can consume the same values when rendering.
 
-Werks already demonstrates this in [the shared feed contract](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.9.0/examples/06-fullstack-rpc-ssr/shared/rpc.go). For example, the browser subscribes with `shared.LiveEventsRequest` and renders `shared.LiveEvent` values. The server produces those exact types. A field rename should break stale consumers at compile time.
+Werks already demonstrates this in [the shared feed contract](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/examples/06-fullstack-rpc-ssr/shared/rpc.go). For example, the browser subscribes with `shared.LiveEventsRequest` and renders `shared.LiveEvent` values. The server produces those exact types. A field rename should break stale consumers at compile time.
 
-For the tunnel, define the full method name, streaming mode and typed request and response codecs once beside those types. Reuse them on both sides. Werks currently takes these arguments separately in [client calls](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.9.0/rpc/grpcws/client_api.go) and [server registrations](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.9.0/rpc/grpcws/server_native.go). A shared method descriptor would be a small addition to evaluate in the demo.
+For the tunnel, define the full method name, streaming mode and typed request and response codecs once beside those types. Reuse them on both sides. Werks currently takes these arguments separately in [client calls](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/rpc/grpcws/client_api.go) and [server registrations](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/rpc/grpcws/server_native.go). The proposed Werks descriptor is shared by both clients, service registration, routing and authorization. See the [v1.0 acceptance plan](docs/v1.md).
 
-Shared Go types still need an encoding when they cross a network. Use the existing [typed codecs](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.9.0/rpc/grpcws/wire_codec.go) for Go peers. A conventional protobuf service needs matching protobuf bytes, field numbers and method paths. Choose a compatible codec for those methods and share the same message types. A generic Wire proxy should forward payloads without importing each app or decoding its records. Only an embedded handler or explicit translation adapter needs the app package.
+Shared Go types still need an encoding when they cross a network. Use the existing [typed codecs](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/rpc/grpcws/wire_codec.go) for Go peers. A conventional protobuf service needs matching protobuf bytes, field numbers and method paths. Choose a compatible codec for those methods and share the same message types. A generic Wire proxy should forward payloads without importing each app or decoding its records. Only an embedded handler or explicit translation adapter needs the app package.
 
 Keep a previous-client fixture. An already downloaded Wasm binary may use yesterday's types after the server updates.
 
@@ -20,22 +20,58 @@ Keep a previous-client fixture. An already downloaded Wasm binary may use yester
 
 | Path or client | Proposed behavior | Scope |
 | --- | --- | --- |
-| Browser at `/_fw/grpc-ws` | Negotiate `grpc-ws.v1` over secure WebSockets. Carry many independent calls on one connection. | First priority |
-| Native gRPC client | Accept HTTP/2 with `application/grpc`. Route by host and full service method to an HTTP/2 backend. Preserve trailers and cancellation. | First priority |
+| Browser at `/_fw/grpc-ws` | Prefer HTTP/2 Extended CONNECT and negotiate `grpc-ws.v1` over secure WebSockets. Carry many independent calls on one connection. | First priority |
+| Native gRPC | Ingress routes HTTP/2 `application/grpc` directly to the same service as the bridge. Preserve trailers and cancellation. | v1 |
 | HTTP/1.1 and HTTP/2 | Serve or proxy normal requests, SSR, Wasm, typed HTTP RPC, SSE and uploads. Use TLS with ALPN in production. | Hosting baseline |
-| Ordinary WebSockets | Proxy HTTP/1.1 Upgrade on separate configured routes. Preserve the negotiated subprotocol. | Hosting baseline |
-| Browser without WebSockets | Use Werks HTTP RPC for unary calls and SSE for server streams where explicitly bound. Consider gRPC-Web for external browser clients. | Compatibility |
-| HTTP/3 | Add a QUIC listener on UDP alongside TCP. Advertise only while reachable. Keep HTTP/2 and HTTP/1.1 available. | Optional adapter |
-| WebRTC | Send authenticated offers, answers and ICE candidates over the existing tunnel. Peers exchange media or data directly where possible. Provide STUN and short-lived TURN credentials for connectivity. | Signaling first |
+| Agent at `/mcp` | Use [Streamable HTTP in the app](docs/mcp-ssr.md#production-mcp) for opted-in queries and confirmed actions. Validate mirrored headers against the request and enforce delegated access in the app. | Required for the v1 demo |
+| Ordinary WebSockets | Prefer Extended CONNECT and retain HTTP/1.1 Upgrade for fallback on separate configured routes. Preserve the negotiated subprotocol. | Hosting baseline |
+| Browser without WebSockets | Use Werks HTTP RPC for unary calls and SSE for server streams where explicitly bound. | v1 fallback. gRPC-Web later. |
+| HTTP/3 | The public ingress can terminate QUIC for pages and assets. Keep HTTP/2 and HTTP/1.1 available. | Later |
+| WebRTC | Exchange authenticated offers, answers and ICE candidates over the tunnel. Test STUN and short-lived TURN credentials separately. | Later |
 
-Use one public hostname and port where practical. TCP 443 serves HTTPS and WSS. UDP 443 can serve QUIC. WebRTC media has its own ICE-negotiated network paths. Operating a TURN relay or a group media server is a separate capacity and deployment decision.
+## Reference deployment
 
-## Two ways to run the tunnel
+| Caller | Route | Enforcement |
+| --- | --- | --- |
+| Browser | Browser → ingress → app bridge over HTTP/2 Extended CONNECT, then one HTTP/2 gRPC request per OPEN to the service | Verify socket identity and method access before dialing. Strip client identity assertions. Use authenticated backend credentials with short-lived audience-bound delegation. |
+| Native | Native client → ingress → service over HTTP/2 gRPC, bypassing the app bridge | Authenticate the native credential at the service. Preserve full method and deadline. |
+| HTTP RPC, SSR, MCP | Ingress → app → registered procedure | Use typed local dispatch when co-located. Otherwise call the same authenticated service. |
 
-1. **Application handles the call.** Wire forwards the upgraded socket to a Werks app that registered typed handlers with `grpcws.NewServer`. The app owns per-method authorization, stream limits and codecs. Wire can enforce connection limits but cannot count individual calls inside an opaque socket.
-2. **Wire handles the tunnel.** Mount [`grpcws.NewUpstreamProxy`](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.9.0/rpc/grpcws/proxy_native.go) against a configured HTTP/2 service. Each WebSocket stream becomes one HTTP/2 POST. A native gRPC client can call that same service through Wire directly. Use a fixed backend per tunnel route initially. The current bridge accepts one base URL.
+The service validates the method, issuer, audience, delegation and tenant on each path. Apply caller quota there once. Authorize resources in the typed handler. Never forward raw browser cookies or MCP bearer tokens to the backend.
 
-Choose the mode explicitly per route. Prefer the second for the interoperability demo. It lets both clients call one service implementation. Generic forwarding does not automatically expose a Werks handler as a native HTTP/2 gRPC service.
+**Ingress contract.** The ingress owns public TLS. Use TLS with ALPN `h2` and verified peer identities on private HTTP/2 hops. Permit cleartext HTTP/2 only on isolated development links. Require `SETTINGS_ENABLE_CONNECT_PROTOCOL` and `CONNECT` with `:protocol=websocket` independently on the edge and upstream WebSocket hops. Require native HTTP/2 gRPC to the service with trailers, concurrent reads and writes, half-close and reset propagation. Disable buffering on streaming routes.
+
+**Proof.** Pin real browser and ingress builds. Capture protocol, method and protocol field at ingress and app. Verify a response arrives before client half-close. Repeat with the proxy backend restricted to HTTP/1.1. Record any fallback separately and fail the HTTP/2 gate on downgrade. Compare decisions and trailers for a native call and two multiplexed calls, including one denial with no upstream dial. The optional host gateway adds a hop that must pass the same tests.
+
+**Forwarding.** Install the proposed Werks `app.ResolvePeer` once outside every handler, including Wire, logs, rate limits and plain HTTP routes. The edge replaces caller forwarding fields from its socket peer and validated public host. Each hop verifies its immediate peer against explicit trusted prefixes and transport identity. Walk addresses right to left to the first untrusted peer. Ignore forwarding data on direct requests and reject ambiguous trusted chains. Rebuild outgoing headers. Werks needs one request-scoped client address, host and scheme for RPC, logs, rate limiting and origin checks. Retain the raw peer separately. Forwarding fields never authenticate a principal.
+
+## Tunnel format and negotiation
+
+**Draft for Werks.** This describes [the current binary layout](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/rpc/grpcws/wire_frames.go) and proposes stricter negotiation and lifecycle rules. Validate against captured old clients before treating the specification as final.
+
+Prefer RFC 8441 HTTP/2 Extended CONNECT with the websocket protocol on Go 1.28. The server advertises support before the browser can use it. HTTP/1.1 Upgrade is the fallback for peers without Extended CONNECT. No fallback on failed authentication, policy denial or incompatible subprotocol. In production the proposed TLS ingress must support this on both hops. Confirm the actual transport independently on each hop.
+
+Clients offer supported WebSocket subprotocols in order of preference. Select a single mutually supported version and echo it before accepting calls. Start with `grpc-ws.v1`. Keep v1 available while older clients are supported. Reject no overlap. Werks v1.10.0 allows an omitted offer. Inventory such clients before enforcing the proposed strict handshake. HTTP negotiation, tunnel framing and application schema compatibility are separate concerns.
+
+One binary WebSocket message contains one frame. The 10-byte header is a big-endian uint32 stream ID, one byte for type, one byte for flags and a big-endian uint32 payload length. Require exact length and enforce limits before allocation. Send zero flags for v1. All lengths below count bytes and all multibyte integers use network byte order.
+
+| Type | Payload and transition |
+| --- | --- |
+| 1 OPEN | Client chooses a nonzero unused stream ID. Send a uint16-length-prefixed full method path, an int64 relative deadline in milliseconds and metadata. Zero means no caller deadline. Enforce server limits independently. |
+| 2 DATA | One gRPC length-prefixed message with a one-byte compression flag, uint32 size and payload. Check the method's streaming mode and bound decoded size. |
+| 3 HALF_CLOSE | Empty. Ends client sends while leaving responses open. |
+| 4 TRAILERS | Terminal uint32 gRPC code, uint16-length-prefixed message and trailing metadata. A valid trailers-only error is final. End-of-file without status cannot mean success. |
+| 5 RESET | A uint32 cancellation code terminates the affected stream and releases its budget. Other streams continue. |
+| 6 PING and 7 PONG | Echo bounded keepalive payloads. These tunnel messages are separate from WebSocket control frames. |
+
+[Metadata](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/rpc/grpcws/wire_util.go) starts with a uint16 key count. Each key is a uint16-length-prefixed lowercase name, a uint16 value count and that many uint16-length-prefixed values. Reject oversized fields before encoding. Do not depend on key ordering or treat caller-supplied identity fields as verified.
+
+Reject malformed framing as a connection error. Reject unknown methods, duplicate opens or invalid call transitions without dispatching another request. Test late frames after cancellation, truncated DATA, stale credentials and missing trailers with current and previous client fixtures.
+
+## Who can see each call
+
+1. **Opaque gateway.** The gateway limits connections and routes hosts. The Werks app terminates the socket, runs per-method interceptors and checks typed resources. Reject procedure policy in gateway configuration.
+2. **Terminating bridge.** The app mounts the Werks [upstream bridge](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/rpc/grpcws/proxy_native.go). Werks must add a pre-dispatch interceptor and resolve allowlisted methods to configured HTTP/2 services. Its current single target and missing interceptor path are prerequisites. The service checks decoded object access for both native and tunneled traffic.
 
 ### What HTTP can carry
 
@@ -43,14 +79,38 @@ Native gRPC already uses HTTP/2 for unary, server-streaming, client-streaming an
 
 When WebSockets are unavailable, expose only explicitly supported HTTP equivalents. Report unavailable client-streaming and bidirectional methods clearly. Never replay a partially sent mutation over a fallback transport. Reconnect and resume subscriptions only with an application-defined cursor or acknowledgement.
 
-The [current WebSocket handshake](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.9.0/rpc/grpcws/ws_native.go) uses HTTP/1.1 hijacking. Keep that path available even when the page loads over HTTP/2 or HTTP/3. WebSockets over HTTP/2 and HTTP/3 require separate Extended CONNECT implementations and tests. The [Werks HTTP/3 interface](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.9.0/app/http_transport_native.go) requires a concrete QUIC listener. Do not infer gRPC or WebSocket support over HTTP/3 from an HTTP/3 page load.
+The [Werks v1.10.0 WebSocket handshake](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/rpc/grpcws/ws_native.go) uses HTTP/1.1 hijacking. Retain it as a compatibility fallback. WebSockets over HTTP/2 and HTTP/3 require separate Extended CONNECT implementations and tests. The [Werks HTTP/3 interface](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/app/http_transport_native.go) requires a concrete QUIC listener. Do not infer gRPC or WebSocket support over HTTP/3 from an HTTP/3 page load.
+
+**Socket identity.** Bind the handshake to the verified session and its revision. Check freshness at OPEN and before protected delivery. On logout, user switch, session rotation, credential expiry or session-wide revocation, close all calls on that socket, clear its local data and require a fresh authenticated handshake. Never silently retarget an existing subscription to another user. A method or object denial alone terminates only the affected call.
+
+## Retired builds
+
+Keep the [HTTP 426 contract](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/app/rolling_deploy_native.go#L115-L137). Propose `fw-build` metadata on each Wasm OPEN, including reused sockets, and on build-aware native calls. Use it only for compatibility. Accept current and tolerated builds. Give legacy peers missing this field an explicit compatibility window.
+
+Before dispatch, reject retired builds with `FailedPrecondition` and trailers `fw-reload-required: 1` and `fw-build: <current>`. Preserve both through the bridge, including trailers-only responses. End affected subscriptions at retirement with the same signal. The Werks client stops reconnects and prompts once per target build. A native caller surfaces a typed update error. Generic precondition failures never trigger reload. Never replay a write. Keep previous assets available through the grace period. Test older clients that lack this behavior for safe failure.
+
+## Trace propagation
+
+Validate W3C `traceparent`, bound and filter `tracestate`, drop untrusted baggage and start a fresh trace on invalid input. HTTP, SSR loaders, MCP and local RPC inherit the Go context. Give each OPEN its own trace context. Extract allowlisted trace metadata, start a bridge span and inject the child context into upstream gRPC metadata. Verify two calls sharing a socket have independent parents.
+
+End spans on status, cancellation or drain. Link outbox and job attempts to the originating span. Export latency, time to first byte, active calls, queued bytes, quota rejections and terminal codes with bounded app, method, transport and outcome labels. Exclude payloads, caller IDs and trace IDs from labels.
+
+## Compression
+
+Choose one HTTP encoder per route, either the app or the ingress. The gateway passes encoded bodies through unchanged. Keep compression out of shared Go types and procedure signatures.
+
+- **Static assets.** Let `fw build` precompress Wasm, JS and CSS. Reuse Werks’ [variant negotiation](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.1/app/server_negotiate_native.go) for available gzip, Brotli, optional Zstandard and identity files. Honor quality weights and exclusions. Preserve the original media type, merge `Vary: Accept-Encoding` and use lengths and validators for the selected bytes. Verify HEAD, conditional requests and ranges against that variant.
+- **Buffered responses.** Opt eligible routes into [`app.NewGzipMiddleware`](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.1/app/traffic_gzip_native.go) using Go’s `compress/gzip`. Start with the Werks 512-byte threshold. Skip ranges, pre-encoded bodies, `no-transform` and pages mixing secrets with reflected input. Keep page and fragment cache keys distinct.
+- **Progressive delivery.** Default streamed SSR, HTMLeX fragments and SSE to identity. If compression is enabled, flush each complete application unit through the encoder and ingress. Bound buffering, propagate cancellation and measure time to first visible update.
+- **Request bodies.** Allow compressed input only on selected routes. Bound encoded bytes before [Werks payload handling](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.1/app/http_transport_native.go) and decoded bytes before binding. Reject unsupported encodings with 415 and either size limit breach with 413.
+- **gRPC and WebSockets.** Exclude upgrades, Extended CONNECT and gRPC from HTTP body compression. Leave WebSocket compression off for the tunnel. Verify `grpc-encoding`, `grpc-accept-encoding`, each DATA message’s compression flag and decoded limits with a native peer. [Werks’ Wasm gzip writer](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.1/rpc/grpcws/gzip_wasm.go) emits stored blocks, so budget for the full outgoing payload plus framing.
 
 ## Production checks
 
 - **Status correctness.** The current bridge's `extractUpstreamTrailers` defaults to success for HTTP 200 without `grpc-status`. Treat missing status as an error, preserve valid trailers-only failures and reject unexpected content types. Test initial metadata and compression explicitly before promising transparent forwarding.
-- **Capacity.** [Werks defaults](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.9.0/rpc/grpcws/wire.go) allow 128 streams per connection and 4 MiB of queued input per stream. That permits up to 512 MiB of queued payload per fully loaded socket before overhead. This is a theoretical allowance, not preallocated memory. Bound total bytes per socket and per app, enforce per-identity limits and test a slow reader alongside a fast one. Multiplexed calls still share one TCP connection.
+- **Capacity.** [Werks defaults](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/rpc/grpcws/wire.go) allow 128 streams per connection and 4 MiB of queued input per stream. That permits up to 512 MiB of queued payload per fully loaded socket before overhead. This is a theoretical allowance, not preallocated memory. Bound total bytes per socket and per app, enforce per-identity limits and test a slow reader alongside a fast one. Multiplexed calls still share one TCP connection.
 - **Identity.** Require an allowed browser Origin and the expected subprotocol. Authenticate the connection and authorize each method. The bridge creates fresh upstream requests from stream metadata. An authenticated upgrade does not automatically authenticate each upstream call. Establish trusted identity at the service or through an explicit bridge hook. Do not trust client-supplied identity headers.
-- **Lifecycle.** Propagate deadlines, reset and disconnect. Track upgraded connections separately because Go HTTP shutdown does not drain hijacked sockets. Stop accepting new streams, allow a bounded drain, then cancel remaining work.
+- **Lifecycle.** Propagate deadlines, reset and disconnect. Track upgraded connections separately because Go HTTP shutdown does not drain hijacked sockets. Withdraw readiness, allow ingress propagation, stop accepting new streams, allow a bounded drain, then cancel remaining work.
 
 ## First proof
 
@@ -59,7 +119,7 @@ The [current WebSocket handshake](https://github.com/monstercameron/GoWebFrameWe
 3. Open two subscriptions on one socket. Cancel one and verify the backend observes cancellation while the other keeps receiving events. Repeat with a deadline, a stalled client and a backend restart.
 4. Block WebSocket upgrades and verify an explicitly bound read still works over HTTP. Confirm an in-flight write is never silently retried. Run the previous-client fixture against the current server.
 
-The Werks [native package tests](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.9.0/rpc/grpcws/grpcws_test.go) passed during this review, including a hand-written HTTP/2 test backend. The Wasm package also built. Real browser and independent gRPC interoperability through Wire remain to be demonstrated.
+Werks’ [native package tests](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/rpc/grpcws/grpcws_test.go) passed during this review, including a hand-written HTTP/2 test backend. The Wasm package also built. Real browser and independent gRPC interoperability through Wire remain to be demonstrated.
 
 ### Protocol references
 
