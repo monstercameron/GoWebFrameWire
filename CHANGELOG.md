@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-draft.11
+
+- Added `wire.WithTunnel` with same-origin Upgrade, explicit grpc-ws.v1 negotiation, per-OPEN authorization, closed HTTPS routing and delegated service credentials.
+- Enforced TLS HTTP/2 upstream. Verified distinct trace parents, per-call cancellation and drain on a shared WebSocket.
+- Added fixed wire-format vectors and fuzz seeds for the seven Werks v1 frames.
+
 ## 0.1.0-draft.10
 
 - Added `dependency.Do` for explicit outbound retries with a shared deadline, Werks budget, optional breaker and jitter. Calls make one attempt by default.

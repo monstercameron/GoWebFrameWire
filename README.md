@@ -25,6 +25,12 @@ Use `@main` for the latest merged development APIs. The native server wraps `htt
 
 For server-rendered pages, see [plain forms, htmx and HTMLeX](docs/html-fragments.md). The optional adapters use Werks nodes. A [tested example](fragment/submit_native_test.go) dispatches all three representations to one protected action.
 
+## Routed gRPC tunnel on main
+
+Pass [`tunnel.Config`](tunnel/tunnel_native.go) to `wire.WithTunnel` alongside `wire.WithAuthenticator`. Mount `s.Wrap` behind a host allowlist. Wire reserves `/_fw/grpc-ws`, requires a same-origin WebSocket offer, checks each registered method, and calls your delegator for a fresh service credential. Only allow application metadata the service can safely accept. Include `traceparent` to propagate a separate trace per call. Verify the delegation, tenant and resource at the upstream service. Call `s.Shutdown` with a drain deadline.
+
+The [routed bridge](tunnel/lifecycle_native_test.go) supports HTTP/1.1 Upgrade with TLS HTTP/2 upstream. The [two-hop HTTP/2 browser test](interop/ingress/) uses a separate unary fixture. Werks v1.13.1's routed proxy still needs Extended CONNECT, shared queue configuration and live delivery checks before the full v1 deployment.
+
 ## Outbound calls and compression on main
 
 Use [`dependency.Do`](dependency/retry.go) only at the initiating dependency call. Its zero policy attempts the call once. Additional attempts require an explicit replay-safe operation, a deadline, a Werks retry budget and `MaxAttempts` greater than one. Use one breaker per dependency. Never stack this with retries in a client or proxy.

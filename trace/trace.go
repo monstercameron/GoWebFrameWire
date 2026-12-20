@@ -18,15 +18,8 @@ import (
 // when the inbound trace requests a different sampling decision.
 func Wrap(next http.Handler, sampled bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		parent, ok := extract(r.Header)
-		var tc rpc.TraceContext
-		if ok {
-			tc = parent.ChildSpan()
-		} else {
-			tc = rpc.NewTraceContext()
-		}
-		tc.Sampled = sampled
-		req := r.WithContext(rpc.WithTraceContext(r.Context(), tc))
+		ctx, tc := Start(r.Context(), r.Header, sampled)
+		req := r.WithContext(ctx)
 		req.Header = r.Header.Clone()
 		if req.Header == nil {
 			req.Header = make(http.Header)
@@ -34,6 +27,20 @@ func Wrap(next http.Handler, sampled bool) http.Handler {
 		replace(req.Header, tc)
 		next.ServeHTTP(w, req)
 	})
+}
+
+// Start derives one local span from a single request or logical OPEN.
+// It ignores connection-wide parent spans, baggage and caller sampling.
+func Start(ctx context.Context, h http.Header, sampled bool) (context.Context, rpc.TraceContext) {
+	parent, ok := extract(h)
+	var tc rpc.TraceContext
+	if ok {
+		tc = parent.ChildSpan()
+	} else {
+		tc = rpc.NewTraceContext()
+	}
+	tc.Sampled = sampled
+	return rpc.WithTraceContext(ctx, tc), tc
 }
 
 // Only an unambiguous version-00 parent can cross the boundary. Check
