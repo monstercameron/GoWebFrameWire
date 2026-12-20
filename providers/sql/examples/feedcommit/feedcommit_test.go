@@ -38,17 +38,7 @@ func TestCommitAcrossTwoPools(t *testing.T) {
 	poolB := openPool(t, ctx, dsn)
 	poolA.SetMaxOpenConns(4)
 	poolB.SetMaxOpenConns(4)
-	for _, statement := range []string{
-		pggrant.Schema, pgapproval.Schema, pgreplay.Schema,
-		pgevent.HeadSchema, pgevent.EventSchema, pgjob.Schema, pgjob.DueIndex,
-		`CREATE TABLE feed_posts (
-			tenant text NOT NULL, feed_id text NOT NULL, post_id text NOT NULL, body bytea NOT NULL, PRIMARY KEY (tenant, post_id)
-		)`,
-	} {
-		if _, err := poolA.ExecContext(ctx, statement); err != nil {
-			t.Fatalf("apply example schema: %v", err)
-		}
-	}
+	installFeedSchema(t, ctx, poolA)
 	serviceA, err := New(poolA)
 	if err != nil {
 		t.Fatal(err)
@@ -477,15 +467,10 @@ func countFor(t *testing.T, ctx context.Context, pool *sql.DB, postID string) [3
 	queries := [...]string{
 		`SELECT count(*) FROM feed_posts WHERE post_id = $1`,
 		`SELECT count(*) FROM wire_events WHERE payload->>'post_id' = $1`,
-		`SELECT count(*) FROM wire_jobs WHERE job_key = $1`,
+		`SELECT count(*) FROM wire_jobs WHERE convert_from(payload, 'UTF8')::jsonb->>'post_id' = $1`,
 	}
-	jobKey := "summary/" + postID
 	for i, query := range queries {
-		arg := postID
-		if i == 2 {
-			arg = jobKey
-		}
-		if err := pool.QueryRowContext(ctx, query, arg).Scan(&got[i]); err != nil {
+		if err := pool.QueryRowContext(ctx, query, postID).Scan(&got[i]); err != nil {
 			t.Fatalf("count committed feed effect: %v", err)
 		}
 	}
@@ -499,4 +484,19 @@ func uniqueID(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return hex.EncodeToString(value[:])
+}
+
+func installFeedSchema(t *testing.T, ctx context.Context, poolA *sql.DB) {
+	t.Helper()
+	for _, statement := range []string{
+		pggrant.Schema, pgapproval.Schema, pgreplay.Schema,
+		pgevent.HeadSchema, pgevent.EventSchema, pgjob.Schema, pgjob.DueIndex,
+		`CREATE TABLE feed_posts (
+			tenant text NOT NULL, feed_id text NOT NULL, post_id text NOT NULL, body bytea NOT NULL, PRIMARY KEY (tenant, post_id)
+		)`,
+	} {
+		if _, err := poolA.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("apply example schema: %v", err)
+		}
+	}
 }

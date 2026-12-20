@@ -117,6 +117,18 @@ func (q *Queue) Enqueue(ctx context.Context, tx *sql.Tx, scope, key string, runA
 // Expired final attempts are retained as terminal failures before another row
 // is claimed. sql.ErrNoRows means no work is ready.
 func (q *Queue) Claim(ctx context.Context, worker string, lease time.Duration) (Job, error) {
+	return q.claim(ctx, worker, lease, false)
+}
+
+// ClaimOrdered leases only the first unfinished key in each scope, in byte
+// order. A locked, delayed or leased predecessor blocks its own scope until
+// completion or terminal failure. Producers must commit keys in increasing
+// order per scope. Use a dedicated queue with only ordered consumers.
+func (q *Queue) ClaimOrdered(ctx context.Context, worker string, lease time.Duration) (Job, error) {
+	return q.claim(ctx, worker, lease, true)
+}
+
+func (q *Queue) claim(ctx context.Context, worker string, lease time.Duration, ordered bool) (Job, error) {
 	if err := q.valid(); err != nil {
 		return Job{}, err
 	}
@@ -143,10 +155,15 @@ func (q *Queue) Claim(ctx context.Context, worker string, lease time.Duration) (
 	}
 	var job Job
 	err = tx.QueryRowContext(ctx, `WITH candidate AS (
-		SELECT scope, job_key FROM wire_jobs
+		SELECT scope, job_key FROM wire_jobs AS due
 		WHERE completed_at IS NULL AND NOT terminal AND attempts < $1
 		AND run_at <= clock_timestamp()
 		AND (lease_until IS NULL OR lease_until <= clock_timestamp())
+		AND (NOT $4::boolean OR NOT EXISTS (
+			SELECT 1 FROM wire_jobs AS earlier
+			WHERE earlier.scope = due.scope AND earlier.completed_at IS NULL
+			AND NOT earlier.terminal AND earlier.job_key COLLATE "C" < due.job_key COLLATE "C"
+		))
 		ORDER BY run_at, scope, job_key
 		LIMIT 1 FOR UPDATE SKIP LOCKED
 	), claimed AS (
@@ -157,7 +174,7 @@ func (q *Queue) Claim(ctx context.Context, worker string, lease time.Duration) (
 		FROM candidate AS c WHERE j.scope = c.scope AND j.job_key = c.job_key
 		RETURNING j.scope, j.job_key, j.lease_owner, j.payload, j.attempts, j.lease_generation, j.lease_until
 	) SELECT scope, job_key, lease_owner, payload, attempts, lease_generation, lease_until FROM claimed`,
-		q.maxAttempts, lease.Microseconds(), worker).Scan(&job.Scope, &job.Key, &job.Worker, &job.Payload, &job.Attempt, &job.Generation, &job.LeaseUntil)
+		q.maxAttempts, lease.Microseconds(), worker, ordered).Scan(&job.Scope, &job.Key, &job.Worker, &job.Payload, &job.Attempt, &job.Generation, &job.LeaseUntil)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			// Persist exhausted leases even when there is no new work to return.

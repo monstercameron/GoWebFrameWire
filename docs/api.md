@@ -615,6 +615,8 @@ func Stop(err error) error
 
 Stop wraps a terminal failure for reconciliation and disables automatic retries. Persist attempt count, lease generation and next due time. Reject stale acknowledgements. Bound retries with backoff and retain terminal failures for inspection. A recurring schedule gives each occurrence a distinct stable key.
 
+The [PostgreSQL implementation](../providers/sql/README.md#postgresql-outbox-and-job-queue) exposes explicit leases. Use `Queue.ClaimOrdered(ctx, worker, lease)` for a dedicated queue with increasing keys per scope. The [feed example](../providers/sql/examples/feedcommit/summary.go) owns the worker loop and uses the outbox sequence to preserve feed order through retries. The generic interface above remains a proposal.
+
 ## Durable replay
 
 Proposed in Werks rpc, separate from the existing IdempotencyStore. Bind a replay store to the application write transaction. A claim either reserves a new operation or returns an identical committed result. Reject a digest mismatch. Roll back reservations with the transaction.

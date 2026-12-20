@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-draft.36
+
+- Add ordered PostgreSQL claims and a trace-linked feed summary worker with graceful drain and crash recovery. Drain old summary jobs before changing the example payload format.
+- Reserve payment dispatch once across replicas. Migrate existing example intents as already dispatched and reconcile unknown outcomes before taking further action.
+
 ## 0.1.0-draft.35
 
 - Verify logged external origins and denial before reading a cookie-authenticated request body. Exercise application-owned opaque service credentials over HTTPS, including scope and audience checks.

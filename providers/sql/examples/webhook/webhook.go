@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/db"
+	"github.com/monstercameron/GoWebFrameWire/providers/sql/pgjob"
 )
 
 const (
@@ -42,6 +43,7 @@ func Schema() []string {
 			intent_id TEXT PRIMARY KEY,
 			idempotency_key TEXT NOT NULL UNIQUE,
 			amount INTEGER NOT NULL CHECK (amount > 0),
+			dispatched INTEGER NOT NULL DEFAULT 0 CHECK (dispatched IN (0, 1)),
 			state TEXT NOT NULL CHECK (state IN ('pending', 'paid')),
 			provider_ref TEXT NOT NULL DEFAULT '',
 			last_event_sequence INTEGER NOT NULL DEFAULT 0
@@ -91,28 +93,39 @@ func (s *Service) CreateIntent(ctx context.Context, intentID, key string, amount
 	})
 }
 
-// Attempt calls the provider using the persisted key. A provider error leaves
-// the intent pending because the remote outcome may be unknown. A successful
-// reply is committed conditionally and cannot move a paid intent backwards.
+// Attempt allows one dispatch across replicas. The provider advertises no
+// guaranteed deduplication lifetime. Once dispatched, even a crash before
+// sending requires lookup, a signed callback or manual reconciliation.
 func (s *Service) Attempt(ctx context.Context, intentID string) error {
 	var key string
 	var amount int64
-	var state string
-	if err := s.pool.QueryRowContext(ctx, `SELECT idempotency_key, amount, state
-		FROM payment_intents WHERE intent_id = ?`, intentID).Scan(&key, &amount, &state); err != nil {
-		return fmt.Errorf("webhook: read intent: %w", err)
+	err := s.pool.QueryRowContext(ctx, `UPDATE payment_intents SET dispatched = 1
+		WHERE intent_id = ? AND state = 'pending' AND dispatched = 0
+		RETURNING idempotency_key, amount`, intentID).Scan(&key, &amount)
+	if errors.Is(err, sql.ErrNoRows) {
+		var state string
+		if err := s.pool.QueryRowContext(ctx, `SELECT state FROM payment_intents WHERE intent_id = ?`, intentID).Scan(&state); err != nil {
+			return fmt.Errorf("webhook: read intent: %w", err)
+		}
+		if state == Paid {
+			return nil
+		}
+		return pgjob.Stop(errors.New("webhook: reconcile previous dispatch"))
 	}
-	if state == Paid {
-		return nil
+	if err != nil {
+		return fmt.Errorf("webhook: reserve dispatch: %w", err)
 	}
 	reference, err := s.provider.Charge(ctx, key, intentID, amount)
 	if err != nil {
-		return fmt.Errorf("webhook: provider outcome may be unknown: %w", err)
+		return pgjob.Stop(fmt.Errorf("webhook: provider outcome may be unknown: %w", err))
 	}
 	if strings.TrimSpace(reference) == "" {
-		return errors.New("webhook: provider returned an empty reference")
+		return pgjob.Stop(errors.New("webhook: provider returned an empty reference"))
 	}
-	return s.markPaid(ctx, intentID, key, reference)
+	if err := s.markPaid(ctx, intentID, key, reference); err != nil {
+		return pgjob.Stop(err)
+	}
+	return nil
 }
 
 // Reconcile looks up an uncertain effect by its persisted key. It does not
