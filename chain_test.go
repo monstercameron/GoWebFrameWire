@@ -63,6 +63,23 @@ func TestChainWithoutMiddlewareReturnsNext(t *testing.T) {
 	}
 }
 
+func TestChainMiddlewareCallsNextOnce(t *testing.T) {
+	called := 0
+	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		called++
+	})
+	middleware := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r)
+		})
+	}
+
+	wire.Chain(next, middleware).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	if got, want := called, 1; got != want {
+		t.Fatalf("next calls = %d, want %d", got, want)
+	}
+}
+
 func ExampleChain() {
 	endpoint := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
