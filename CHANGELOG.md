@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-draft.24
+
+- Add provider-neutral, scoped signed uploads, atomic completion, version-pinned downloads and leased cleanup. Verify the HTTP contract with a local TLS storage fixture.
+
 ## 0.1.0-draft.23
 
 - Route explicit hosts with independent Werks limits, trusted forwarding, aggregate readiness and drain. Test HTTP/1.1 upgrades and TLS HTTP/2 response trailers across real connections.

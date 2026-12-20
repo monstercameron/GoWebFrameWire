@@ -665,23 +665,28 @@ The fixture Authenticator checks the requested audience against the fixture prin
 
 ## File storage
 
-Package object. The service verifies the principal and resolves a scoped key before requesting a URL. Sign only the allowed operation and use short lifetimes. Keep signed URLs out of logs.
+The [object service](../object/object.go) accepts a signer, an atomic repository and a Wire `identity.Authorizer[string]`. Mount it behind authentication. The application chooses allowed resource identifiers, sizes and content types. Enforce policy for `object.upload.start`, `object.upload.complete` and `object.download` separately.
 
 ```go
-type Upload struct {
-	Method string
-	URL    *url.URL
-	Header http.Header
-}
+func New(signer Signer, repo Repository, cfg Config) (*Service, error)
+func (s *Service) Start(ctx context.Context, resource string, size int64, mediaType string, ttl time.Duration) (Upload, error)
+func (s *Service) Complete(ctx context.Context, id string) (Object, error)
+func (s *Service) Download(ctx context.Context, id string, ttl time.Duration) (*url.URL, error)
+func (s *Service) Cleanup(ctx context.Context) error
 
 type Signer interface {
-	SignUpload(ctx context.Context, key string, size int64, mediaType string, ttl time.Duration) (Upload, error)
-	VerifyUpload(ctx context.Context, key string, size int64, mediaType string) (version string, err error)
-	DownloadURL(ctx context.Context, key, version string, ttl time.Duration) (*url.URL, error)
+	SignUpload(ctx context.Context, key string, size int64, mediaType string, expiresAt time.Time) (Upload, error)
+	VerifyUpload(ctx context.Context, key string) (VerifiedUpload, error)
+	DownloadURL(ctx context.Context, key, version string, expiresAt time.Time) (*url.URL, error)
+	DeleteStaging(ctx context.Context, key string) error
 }
 ```
 
-Start with signed PUT requests. Bind required headers and use an opaque single-use staging key. Reauthorize completion and verify actual size, content type and immutable object version against the saved intent. DownloadURL must reject an empty version and sign only the verified immutable version. Reject providers that cannot pin or safely promote that version. Expire abandoned objects. Form POST policies are outside this profile.
+Return the upload ID and signed PUT instructions only to the authorized caller. Keep staging keys unique and quarantine objects until verification. The signer must enforce create-only writes, exact signed length and media type, HTTPS, absolute expiry and immutable version reads. Verify content independently when an application needs file inspection. Wire compares provider metadata and cannot inspect content from a URL alone.
+
+An intent belongs to one audience, tenant, issuer, subject, client, grant and revision. The repository must atomically reject expired or cleanup-claimed intents and duplicate completions. Run `Cleanup` periodically. Each call leases one bounded batch of abandoned uploads, and deletion must be idempotent. A provider must also handle late writes already in flight when a URL expires.
+
+A signed URL is a bearer capability. Never log it. A changed grant prevents new links for the prior scope. Existing links can remain usable until expiry, capped at the issuing principal's deadline. The [local HTTPS test](../object/http_test.go) verifies constrained PUTs and pinned downloads after an overwrite. Deployment still requires a compatible object-store provider.
 
 ## Errors and status codes
 

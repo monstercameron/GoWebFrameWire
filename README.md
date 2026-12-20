@@ -63,6 +63,10 @@ Use [`render.New`](render/admission_native.go) to configure a Werks concurrency 
 
 For private pages, use [`render.WithPrivateScope`](render/scope_native.go) with the verified request context, a trusted session record ID, locale and build. Propagate the returned context into rendering and call `render.SetPrivateHeaders` before writing. Keep credentials and private claims out of browser-visible state.
 
+## Signed uploads on main
+
+Use [`object.New`](docs/api.md#file-storage) with an application-supplied signer, repository and resource authorizer. Start a create-only PUT, verify the stored size, media type and version with `Complete`, and issue downloads for that version only. Run `Cleanup` from a bounded worker. The [HTTPS fixture](object/http_test.go) demonstrates the provider contract. A production object-store signer is still required.
+
 ## SQL pagination on main
 
 The optional [SQL module](providers/sql/README.md) contains PostgreSQL, MySQL and file-backed SQLite adapters, explicit migrations and a shared feed repository. Its drivers stay out of the root module.
