@@ -752,6 +752,26 @@ func WithErrorMapper(mapper ErrorMapper) Option
 
 Return 401 for missing credentials, 403 for denied access, 429 for caller quota and 503 for provider failure. Preserve the original Werks 426 response. On gRPC and the tunnel, a retired build gets FailedPrecondition with fw-reload-required and fw-build trailers. A generic precondition failure must never trigger a reload.
 
+`writeError` emits one sanitized JSON error response before commitment, keeps only status-appropriate `Retry-After`, `WWW-Authenticate` and retired-build headers, and omits the body for HEAD. It never exposes wrapped provider errors. `errors_native_test.go` covers the HTTP and RPC status mapping table and the safe response rules. Werks batches retain each entry's result inside their outer HTTP response; see `dispatch_native_test.go`.
+
+Package dependency owns optional retries at the initiating dependency call. A zero policy makes one attempt. More attempts require an explicitly replay-safe operation, a caller deadline and a shared Werks retry budget. By default only 429 and 5xx errors are retryable; capped exponential backoff uses jitter and treats valid `Retry-After` as a minimum. A retry that cannot fit the deadline or budget stops without another call. Middleware, the gateway and the tunnel do not retry.
+
+```go
+type Policy struct {
+    MaxAttempts int
+    ReplaySafe bool
+    Breaker *rpc.CircuitBreaker
+    Budget *rpc.RetryBudget
+    Retryable func(error) bool
+    RetryAfter func(error) string
+    BaseDelay, MaxDelay time.Duration
+}
+
+func Do[T any](ctx context.Context, policy Policy, call func(context.Context) (T, error)) (T, error)
+```
+
+`dependency/retry_test.go` uses `testing/synctest` for delta and date `Retry-After`, deadline exhaustion, jitter, cancellation, unsafe retries and breaker isolation. The tunnel and rollout tests cover terminal gRPC status and retired-build behavior.
+
 ## Health and logging
 
 Werks owns both probe endpoints through app.WithHealthChecks. Wire supplies checks and drain state through HealthOptions. Required failures affect readiness. Optional failures report degradation.

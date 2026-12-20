@@ -99,6 +99,39 @@ func TestStatusErrorFindsWrappedHTTPStatus(t *testing.T) {
 	}
 }
 
+func TestStatusForCodeMapsHTTPAndRPCOutcomes(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  int
+		code    string
+		message string
+	}{
+		{"malformed request", http.StatusBadRequest, "invalid_argument", "invalid request"},
+		{"validation", http.StatusUnprocessableEntity, "invalid_argument", "validation failed"},
+		{"unauthenticated", http.StatusUnauthorized, "unauthenticated", "authentication required"},
+		{"permission denied", http.StatusForbidden, "permission_denied", "access denied"},
+		{"missing resource", http.StatusNotFound, "not_found", "resource not found"},
+		{"conflict", http.StatusConflict, "aborted", "request conflicts with current state"},
+		{"failed precondition", http.StatusPreconditionFailed, "failed_precondition", "request precondition failed"},
+		{"large request", http.StatusRequestEntityTooLarge, "resource_exhausted", "request payload is too large"},
+		{"retired build", http.StatusUpgradeRequired, "failed_precondition", "client build is no longer supported"},
+		{"rate limited", http.StatusTooManyRequests, "resource_exhausted", "request limit exceeded"},
+		{"bad gateway", http.StatusBadGateway, "unavailable", "service temporarily unavailable"},
+		{"unavailable", http.StatusServiceUnavailable, "unavailable", "service temporarily unavailable"},
+		{"deadline", http.StatusGatewayTimeout, "deadline_exceeded", "upstream deadline exceeded"},
+		{"unexpected", http.StatusInternalServerError, "internal", "internal server error"},
+		{"unknown client status", http.StatusGone, "request_failed", "gone"},
+		{"unknown server status", http.StatusInsufficientStorage, "internal", "internal server error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := statusForCode(tc.status, nil)
+			if got.Status != tc.status || got.Code != tc.code || got.Message != tc.message {
+				t.Fatalf("statusForCode(%d) = %#v, want status=%d code=%q message=%q", tc.status, got, tc.status, tc.code, tc.message)
+			}
+		})
+	}
+}
+
 func TestIdentityFailureThroughWrappedProtectedRoute(t *testing.T) {
 	server, err := New()
 	if err != nil {
