@@ -40,11 +40,21 @@ const (
 	appAudience = "https://feed.example.test/session"
 	toolName    = "feed_post"
 	postScope   = "feed:write"
+	readScope   = "feed:read"
+	readTool    = "feed_read"
 )
 
 type postArgs struct {
 	FeedID string `json:"feed_id"`
 	Body   string `json:"body"`
+}
+
+type feedReadArgs struct {
+	FeedID string `json:"feed_id"`
+}
+
+type feedReadResult struct {
+	Body string `json:"body"`
 }
 
 type testAuthenticator struct{ principal identity.Principal }
@@ -287,6 +297,123 @@ func TestApprovedMCPFeedPostAcrossInstances(t *testing.T) {
 		t.Fatalf("revoked replay: %v, response %v", err, revoked)
 	}
 	assertCounts(t, ctx, poolA, operationID, [3]int{1, 1, 1})
+}
+
+func TestDelegatedMCPFeedReadAcrossInstances(t *testing.T) {
+	dsn := pgtest.DSN(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	poolA, poolB := openPool(t, ctx, dsn), openPool(t, ctx, dsn)
+	for _, statement := range []string{
+		`CREATE TABLE feed_posts (tenant text NOT NULL, feed_id text NOT NULL, post_id text NOT NULL, body bytea NOT NULL, PRIMARY KEY (tenant, post_id))`,
+		`INSERT INTO feed_posts (tenant, feed_id, post_id, body) VALUES ('tenant-a', 'feed-a', 'post-a', 'visible to tenant-a'), ('tenant-b', 'feed-b', 'post-b', 'private to tenant-b')`,
+	} {
+		if _, err := poolA.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("prepare feed data: %v", err)
+		}
+	}
+
+	registry := rpc.NewRegistry()
+	query := rpc.Query[feedReadArgs, feedReadResult](registry, "feed.Read")
+	principal := identity.Principal{
+		Tenant: "tenant-a", Subject: "subject-a", Issuer: "https://issuer.example.test", Audience: resourceURL,
+		ClientID: "agent-a", GrantID: "grant-a", Revision: 1, Delegated: true,
+		Scopes: []string{readScope}, ExpiresAt: time.Now().Add(time.Hour),
+	}
+	newAdapter := func(pool *sql.DB) *mcp.Server {
+		t.Helper()
+		s, err := wire.New(
+			wire.WithAuthenticator(resourceURL, testAuthenticator{principal: principal}),
+			wire.WithRegistry(registry),
+			wire.WithProcedure(query, func(ctx context.Context, in feedReadArgs) (feedReadResult, error) {
+				caller, ok := identity.From(ctx)
+				if !ok || caller.Subject != principal.Subject || caller.ClientID != principal.ClientID || !caller.Delegated {
+					return feedReadResult{}, identity.Unauthenticated().Err()
+				}
+				var body []byte
+				err := pool.QueryRowContext(ctx,
+					`SELECT body FROM feed_posts WHERE tenant = $1 AND feed_id = $2 ORDER BY post_id LIMIT 1`,
+					caller.Tenant, in.FeedID).Scan(&body)
+				if err != nil {
+					return feedReadResult{}, err
+				}
+				return feedReadResult{Body: string(body)}, nil
+			}, func(_ context.Context, p identity.Principal) identity.Outcome {
+				if p.Tenant != principal.Tenant || p.ClientID != principal.ClientID || !hasScope(p.Scopes, readScope) {
+					return identity.Deny("")
+				}
+				return identity.Allow()
+			}),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := s.Shutdown(context.Background()); err != nil {
+				t.Errorf("shut down Wire server: %v", err)
+			}
+		})
+		adapter, err := mcp.New(s, mcp.ResourceConfig{
+			URL: mustURL(t, resourceURL), ApplicationAudience: appAudience,
+			Issuers: []string{principal.Issuer}, AllowMissingOrigin: true,
+		}, mcp.WithQueryTool(query, readTool, readScope,
+			func(_ context.Context, in feedReadArgs) (feedReadArgs, error) { return in, nil },
+			func(_ context.Context, out feedReadResult) (feedReadResult, error) { return out, nil },
+		))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return adapter
+	}
+
+	adapters := []*mcp.Server{newAdapter(poolA), newAdapter(poolB)}
+	for i, adapter := range adapters {
+		listed, err := callFeedRead(adapter.Handler(), 1, "", "")
+		if err != nil || !strings.Contains(listed.Body.String(), `"name":"feed_read"`) ||
+			!strings.Contains(listed.Body.String(), `"feed_id"`) || !strings.Contains(listed.Body.String(), `"body"`) ||
+			strings.Contains(listed.Body.String(), "private") {
+			t.Fatalf("replica %c discovery = (%v, %s), want feed_read", 'A'+i, err, listed.Body)
+		}
+		read, err := callFeedRead(adapter.Handler(), 2, "feed-a", readTool)
+		if err != nil || read.Code != http.StatusOK || !strings.Contains(read.Body.String(), "visible to tenant-a") || strings.Contains(read.Body.String(), "private to tenant-b") {
+			t.Fatalf("replica %c scoped feed read = (%v, %d, %s)", 'A'+i, err, read.Code, read.Body)
+		}
+		crossTenant, err := callFeedRead(adapter.Handler(), 3, "feed-b", readTool)
+		if err != nil || strings.Contains(crossTenant.Body.String(), "private to tenant-b") {
+			t.Fatalf("replica %c disclosed a cross-tenant feed: (%v, %s)", 'A'+i, err, crossTenant.Body)
+		}
+	}
+}
+
+func callFeedRead(handler http.Handler, id int, feedID, tool string) (*httptest.ResponseRecorder, error) {
+	params := map[string]any{"_meta": map[string]any{
+		sdk.MetaKeyProtocolVersion:    "2026-07-28",
+		sdk.MetaKeyClientInfo:         map[string]string{"name": "mcpfeed-test", "version": "1"},
+		sdk.MetaKeyClientCapabilities: map[string]any{},
+	}}
+	method := "tools/list"
+	if tool != "" {
+		method = "tools/call"
+		params["name"] = tool
+		params["arguments"] = feedReadArgs{FeedID: feedID}
+	}
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+	if err != nil {
+		return nil, err
+	}
+	req := httptest.NewRequest(http.MethodPost, resourceURL, bytes.NewReader(body))
+	req.Host = "tools.example.test"
+	req.Header.Set("Authorization", "Bearer scoped-test-token")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("MCP-Protocol-Version", "2026-07-28")
+	req.Header.Set("Mcp-Method", method)
+	if tool != "" {
+		req.Header.Set("Mcp-Name", tool)
+	}
+	result := httptest.NewRecorder()
+	handler.ServeHTTP(result, req)
+	return result, nil
 }
 
 func completed(response *httptest.ResponseRecorder) bool {
