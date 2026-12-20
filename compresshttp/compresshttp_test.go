@@ -349,6 +349,36 @@ func TestDecodeRequestBoundsAndExclusions(t *testing.T) {
 	if excludedRec.Code != http.StatusNoContent || received != "opaque" {
 		t.Errorf("gRPC exclusion got status=%d body=%q", excludedRec.Code, received)
 	}
+
+	// Upgrades and CONNECT hand the connection to another protocol, so an
+	// encoded body must pass through untouched rather than be decoded or
+	// rejected with 415.
+	bypass := []struct {
+		name   string
+		method string
+		proto  int
+		header map[string]string
+	}{
+		{name: "HTTP/1.1 upgrade", method: http.MethodGet, proto: 1, header: map[string]string{"Connection": "Upgrade", "Upgrade": "websocket"}},
+		{name: "HTTP/2 extended CONNECT", method: http.MethodConnect, proto: 2, header: map[string]string{"Protocol": "websocket"}},
+		{name: "CONNECT", method: http.MethodConnect, proto: 1},
+	}
+	for _, tc := range bypass {
+		t.Run(tc.name, func(t *testing.T) {
+			received = ""
+			req := httptest.NewRequest(tc.method, "/socket", strings.NewReader("opaque"))
+			req.ProtoMajor = tc.proto
+			req.Header.Set("Content-Encoding", "br")
+			for k, v := range tc.header {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusNoContent || received != "opaque" {
+				t.Errorf("got status=%d body=%q, want %d and the encoded body untouched", rec.Code, received, http.StatusNoContent)
+			}
+		})
+	}
 }
 
 func TestParseQValues(t *testing.T) {
