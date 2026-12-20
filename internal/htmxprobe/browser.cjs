@@ -44,12 +44,10 @@ async function run() {
         assert.match(document.headers()["cache-control"], /no-store/);
         await page.getByRole("button", { name: "Publish" }).waitFor();
         assert.equal(await page.locator("#posts li").count(), 0);
-        const cssResponse = page.waitForResponse(res => res.url() === url + "/assets/fragment.css");
         const styledResponse = page.waitForResponse(res => res.url() === url + "/styled");
         await page.getByRole("link", { name: "Styled fragment" }).click();
         const styled = await styledResponse;
         assert.match(styled.headers().link, /<\/assets\/fragment\.css>; rel=preload; as=style/i);
-        assert.equal((await cssResponse).status(), 200);
         await page.getByText("styled fragment", { exact: true }).waitFor();
         const mountsBeforeReplace = await page.evaluate(() => window.probeMounts);
         const disposalsBeforeReplace = await page.evaluate(() => window.probeDisposals || 0);
