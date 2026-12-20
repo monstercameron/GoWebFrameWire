@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync/atomic"
 
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 )
@@ -21,8 +22,16 @@ func WithStream[In, Out any](proc *rpc.StreamDef[In, Out], handler func(context.
 		if *proc != (rpc.StreamDef[In, Out]{}) {
 			name = proc.Name()
 		}
+		if c.activeSSE == nil {
+			c.activeSSE = new(atomic.Int64)
+		}
+		active := c.activeSSE
 		return c.register(name, check, false, true, func(b *rpc.Binding) http.Handler {
-			rpc.HandleStream(b, proc, handler)
+			rpc.HandleStream(b, proc, func(ctx context.Context, in In, w *rpc.StreamWriter[Out]) error {
+				active.Add(1)
+				defer active.Add(-1)
+				return handler(ctx, in, w)
+			})
 			return nil
 		})
 	}

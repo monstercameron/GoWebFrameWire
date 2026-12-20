@@ -756,6 +756,9 @@ type Status struct {
 	Degraded      bool
 	ObservedAt    time.Time
 	ActiveStreams int
+	ActiveSSE int64
+	Checks int
+	UnhealthyChecks int
 	DroppedLogs   uint64
 }
 
@@ -763,4 +766,34 @@ func (s *Server) Draining() bool
 func (s *Server) Status() Status
 ```
 
-Status reads the latest snapshot. The Widgets dashboard consumes an authorized view of call counts and pressure. Link HTTP, SSR, RPC and tunnel spans to trace one operation end to end.
+Status reads the latest observation from the Werks readiness handler. Missing, stale or failed checks count as unhealthy. The legacy `ActiveStreams` field counts requests tracked by Wire, including the monitor request. `ActiveSSE` counts handlers registered with `wire.WithStream` while they execute. It excludes the monitor's own subscriptions and gRPC streams.
+
+## Operator monitor
+
+Declare a dedicated operation with `wire.WithOperation` when constructing the server. Apply its quota with `wire.WithLimits`. Give `operator.New` the same server and operation. Both returned handlers already include `Server.Wrap` and `Server.Protect`. Mount them directly on a private mux, outside `/_fw/` and separate from the public probes. The [live HTTP tests](../operator/live_native_test.go) exercise the setup.
+
+```go
+monitor, err := operator.New(server, operator.Config{
+	ApplicationID: "feed", Operation: readStatus,
+	Access: checkOperator, Revision: sessionRevision,
+	RPC: registry, Render: admission, Activity: activity,
+})
+if err != nil {
+	return err
+}
+mux.Handle("/ops/status", monitor.Handler())
+mux.Handle("/ops/live", monitor.StreamHandler())
+```
+
+To use the standard Werks client, replace the live mount above with the following exact route on the private mux. Stripping the RPC prefix keeps the monitor isolated from the app's RPC dispatcher. Subscribe with `stream.SubscribeWith`, an empty `struct{}{}`, `rpc.SingleAttempt()` and an `rpc.OnDone` callback that clears the displayed snapshot. Cancel when the view is disposed.
+
+```go
+stream := operator.Stream(rpc.NewRegistry())
+mux.Handle("/_fw/rpc/"+stream.Name(), http.StripPrefix("/_fw/rpc", monitor.StreamHandler()))
+```
+
+Use GET for JSON. POST `{}` as `application/json` for Werks SSE. Neither accepts query parameters. Use the same credential and browser origin protections as the app. The application fixes the app ID at startup. Only a non-delegated principal with tenant and positive revision can subscribe. `Access` checks the operator role and the named app, and `Revision` reads the authoritative credential revision. Both must honor cancellation and reflect current grants. Wire checks again before each queued frame. The default is 16 subscribers, a five-second refresh, one buffered frame and a five-second write deadline.
+
+The snapshot reports app-wide totals. Pass the same registry used with `wire.WithRPCMetrics` and the same `render.Admission` used with `app.WithSSRAdmission`. Omit either to leave that section unavailable. `Waiting` counts outstanding limiter calls and `TotalWait` includes uncontended acquisition overhead. `admission.Wrap` measures time to first committed response for GETs, including successful flushes. Only a fully written overload shell increments `Fallbacks`. JSON durations are nanoseconds.
+
+For optional recent activity, call `operator.NewActivity(capacity)` once per app and `Record` at the delegated call boundary with the verified request context, declared operation and fixed outcome. Each operator sees at most 16 entries from their tenant. The ring is process-local and accepts no payloads or raw diagnostics. Keep mandatory audit records in the durable sink. Use server-generated request IDs and public-safe identity labels.

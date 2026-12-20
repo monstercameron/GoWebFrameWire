@@ -23,6 +23,7 @@ type Unary[In, Out any] interface {
 }
 
 type rpcConfig struct {
+	activeSSE  *atomic.Int64
 	metrics    *rpc.MetricsRegistry
 	contract   *rpc.Registry
 	procedures map[string]procedure

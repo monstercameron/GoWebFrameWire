@@ -35,6 +35,17 @@ type Route struct {
 type Admission struct {
 	routes   map[string]*routeState
 	hasShell bool
+	pressure admissionPressure
+}
+
+type admissionPressure struct {
+	waiting          atomic.Int64
+	admitted         atomic.Uint64
+	rejected         atomic.Uint64
+	fallbacks        atomic.Uint64
+	totalWait        atomic.Int64
+	firstByteSamples atomic.Uint64
+	totalFirstByte   atomic.Int64
 }
 
 type routeState struct {
@@ -86,23 +97,58 @@ func (a *Admission) Acquire(ctx context.Context, pattern string) (func(), error)
 		return nil, errors.New("render: missing admission policy or context")
 	}
 	state := a.routes[pattern]
+	started := time.Now()
+	a.pressure.waiting.Add(1)
 	release, err := state.limit.Acquire(ctx)
-	if err != nil && len(state.shell) != 0 && ctx.Err() == nil {
-		var status *rpc.StatusError
-		if errors.As(err, &status) && status.Status == http.StatusServiceUnavailable {
-			if signal, ok := ctx.Value(fallbackKey{a}).(*atomic.Pointer[routeState]); ok {
-				signal.Store(state)
-			}
+	a.pressure.waiting.Add(-1)
+	a.pressure.totalWait.Add(int64(time.Since(started)))
+	if err == nil {
+		a.pressure.admitted.Add(1)
+		return release, nil
+	}
+	var status *rpc.StatusError
+	if ctx.Err() != nil || !errors.As(err, &status) || status.Status != http.StatusServiceUnavailable {
+		return nil, err
+	}
+	a.pressure.rejected.Add(1)
+	if len(state.shell) != 0 {
+		if signal, ok := ctx.Value(fallbackKey{a}).(*atomic.Pointer[routeState]); ok {
+			signal.Store(state)
 		}
 	}
-	return release, err
+	return nil, err
 }
 
-// Wrap enables static shell fallback on the Werks SSR handler configured
+// Pressure returns an aggregate snapshot of current render admission and
+// cumulative outcomes. Waiting counts outstanding limiter acquisitions,
+// including brief uncontended calls. TotalWait includes acquisition overhead.
+// FirstByteSamples counts final headers, implicit writes and successful flushes
+// through Wrap, once per GET.
+func (a *Admission) Pressure() Pressure {
+	if a == nil {
+		return Pressure{}
+	}
+	pressure := Pressure{
+		Waiting:          int(a.pressure.waiting.Load()),
+		Admitted:         a.pressure.admitted.Load(),
+		Rejected:         a.pressure.rejected.Load(),
+		Fallbacks:        a.pressure.fallbacks.Load(),
+		TotalWait:        time.Duration(a.pressure.totalWait.Load()),
+		FirstByteSamples: a.pressure.firstByteSamples.Load(),
+		TotalFirstByte:   time.Duration(a.pressure.totalFirstByte.Load()),
+	}
+	for _, state := range a.routes {
+		pressure.Active += state.limit.InFlight()
+	}
+	return pressure
+}
+
+// Wrap measures time to first response and enables optional shell fallback
+// on the Werks SSR handler configured
 // with app.WithSSRAdmission(a). Only the resolved route's own overload can
 // select a shell. Place compression outside Wrap. Mount it on page handlers only.
 func (a *Admission) Wrap(next http.Handler) http.Handler {
-	if a == nil || !a.hasShell || next == nil {
+	if a == nil || next == nil {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -110,17 +156,30 @@ func (a *Admission) Wrap(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		fw := &fallbackWriter{ResponseWriter: w, ctx: r.Context()}
-		ctx := context.WithValue(r.Context(), fallbackKey{a}, &fw.overload)
-		next.ServeHTTP(fw, r.WithContext(ctx))
+		fw := &fallbackWriter{ResponseWriter: w, ctx: r.Context(), admission: a, started: time.Now()}
+		if a.hasShell {
+			r = r.WithContext(context.WithValue(r.Context(), fallbackKey{a}, &fw.overload))
+		}
+		next.ServeHTTP(fw, r)
 	})
 }
 
 type fallbackWriter struct {
 	http.ResponseWriter
 	ctx                 context.Context
+	admission           *Admission
+	started             time.Time
 	overload            atomic.Pointer[routeState]
 	committed, replaced bool
+}
+
+func (w *fallbackWriter) recordFirstByte() {
+	if w.admission == nil || w.started.IsZero() {
+		return
+	}
+	w.admission.pressure.firstByteSamples.Add(1)
+	w.admission.pressure.totalFirstByte.Add(int64(time.Since(w.started)))
+	w.started = time.Time{}
 }
 
 func (w *fallbackWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
@@ -137,6 +196,7 @@ func (w *fallbackWriter) WriteHeader(status int) {
 	state := w.overload.Load()
 	if status != http.StatusServiceUnavailable || state == nil || w.ctx.Err() != nil || w.Header().Get("Content-Encoding") != "" {
 		w.ResponseWriter.WriteHeader(status)
+		w.recordFirstByte()
 		return
 	}
 	w.replaced = true
@@ -147,9 +207,12 @@ func (w *fallbackWriter) WriteHeader(status int) {
 	h.Set("Content-Length", strconv.Itoa(len(state.shell)))
 	h.Set("Cache-Control", "private, no-store")
 	w.ResponseWriter.WriteHeader(http.StatusOK)
-	if _, err := w.ResponseWriter.Write(state.shell); err != nil {
+	w.recordFirstByte()
+	n, err := w.ResponseWriter.Write(state.shell)
+	if err != nil || n != len(state.shell) {
 		panic(http.ErrAbortHandler)
 	}
+	w.admission.pressure.fallbacks.Add(1)
 }
 
 func (w *fallbackWriter) Write(p []byte) (int, error) {
@@ -164,7 +227,11 @@ func (w *fallbackWriter) Write(p []byte) (int, error) {
 
 func (w *fallbackWriter) FlushError() error {
 	w.committed = true
-	return http.NewResponseController(w.ResponseWriter).Flush()
+	err := http.NewResponseController(w.ResponseWriter).Flush()
+	if err == nil {
+		w.recordFirstByte()
+	}
+	return err
 }
 
 func (w *fallbackWriter) Flush() {

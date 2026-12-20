@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-draft.31
+
+- Add authenticated per-app JSON and live operator snapshots with revocation checks, bounded subscriptions and tenant-filtered delegated activity.
+- Measure active SSE handlers, readiness outcomes and render admission, overload fallback and first-byte timing.
+
 ## 0.1.0-draft.30
 
 - Add cancellable, bounded typed draft streams and a feed editor example with validated suggestions, grouped Werks undo and explicit publication and compensation.
