@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-draft.21
+
+- Replay transactional cache invalidations across replicas. Demonstrate atomic feed commits and signed webhook reconciliation against disposable databases.
+
 ## 0.1.0-draft.20
 
 - Append ordered events and scheduled jobs in the application transaction. Add bounded retention, LISTEN wake-ups with polling fallback, worker leases and fenced job completion.
