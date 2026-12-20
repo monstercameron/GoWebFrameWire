@@ -428,12 +428,15 @@ func assertCounts(t *testing.T, ctx context.Context, pool *sql.DB, operationID s
 	queries := [...]string{
 		`SELECT count(*) FROM feed_posts WHERE post_id = $1`,
 		`SELECT count(*) FROM wire_events WHERE payload->>'post_id' = $1`,
-		`SELECT count(*) FROM wire_jobs WHERE job_key = $1`,
+		// The pinned provider stores the post ID directly. The ordered
+		// worker uses the same ID in a versioned summary envelope.
+		`SELECT count(*) FROM wire_jobs WHERE CASE
+			WHEN job_key LIKE 'v1/%' THEN convert_from(payload,'UTF8')::jsonb->>'post_id' = $1
+			ELSE job_key = 'summary/' || $1 AND convert_from(payload,'UTF8') = $1 END`,
 	}
-	args := [...]string{operationID, operationID, "summary/" + operationID}
 	var got [3]int
 	for i, query := range queries {
-		if err := pool.QueryRowContext(ctx, query, args[i]).Scan(&got[i]); err != nil {
+		if err := pool.QueryRowContext(ctx, query, operationID).Scan(&got[i]); err != nil {
 			t.Fatalf("count durable feed effect: %v", err)
 		}
 	}

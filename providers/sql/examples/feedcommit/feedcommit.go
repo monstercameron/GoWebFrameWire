@@ -248,11 +248,11 @@ func (s *Service) Commit(ctx context.Context, principal identity.Principal, appr
 			return Result{}, fmt.Errorf("feedcommit: insert post: %w", err)
 		}
 		stream := principal.Tenant + "/" + post.FeedID
-		if _, err := s.events.Publish(ctx, tx, stream, feedEvent{PostID: approval.Key.OperationID}); err != nil {
+		event, err := s.events.Publish(ctx, tx, stream, feedEvent{PostID: approval.Key.OperationID})
+		if err != nil {
 			return Result{}, err
 		}
-		if err := s.jobs.Enqueue(ctx, tx, principal.Tenant, "summary/"+approval.Key.OperationID,
-			time.Now(), []byte(approval.Key.OperationID)); err != nil {
+		if err := s.enqueueSummary(ctx, tx, principal.Tenant, post.FeedID, event); err != nil {
 			return Result{}, err
 		}
 		replay := rpc.ReplayResult{

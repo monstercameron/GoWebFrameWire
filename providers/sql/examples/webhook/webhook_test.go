@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWire/providers/sql/pgjob"
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/sqlite"
 )
 
@@ -55,6 +56,78 @@ func TestLostResponseReconcilesByStableKey(t *testing.T) {
 	}
 	if got := provider.chargeCount(); got != 1 {
 		t.Fatalf("got %d provider effects, want 1", got)
+	}
+}
+
+func TestLostResponseAfterProviderForgetsKey(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "payments.db")
+	pool := openPool(t, path)
+	applySchema(t, ctx, pool)
+	provider := NewFakeProvider()
+	first, err := New(pool, provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.CreateIntent(ctx, "order", "stable-key", 1250); err != nil {
+		t.Fatal(err)
+	}
+	provider.LoseNextResponse()
+	if err := first.Attempt(ctx, "order"); !errors.Is(err, pgjob.ErrStop) || provider.chargeCount() != 1 {
+		t.Fatalf("initial attempt got %v and %d charges, want stop after one charge", err, provider.chargeCount())
+	}
+
+	// Simulate a restart after the provider has discarded its key history.
+	forgotten := NewFakeProvider()
+	second, err := New(openPool(t, path), forgotten)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paid, err := second.Reconcile(ctx, "order"); err != nil || paid {
+		t.Fatalf("lookup got %v, %v, want unresolved", paid, err)
+	}
+	if err := second.Attempt(ctx, "order"); !errors.Is(err, pgjob.ErrStop) || forgotten.chargeCount() != 0 {
+		t.Fatalf("second attempt got %v and %d new charges, want a stop and no charge", err, forgotten.chargeCount())
+	}
+}
+
+func TestReplicasReserveOnlyOneDispatch(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "payments.db")
+	pool := openPool(t, path)
+	applySchema(t, ctx, pool)
+	// Independent provider histories expose duplicate sends even when the
+	// provider would normally return an existing reference for the same key.
+	a, b := NewFakeProvider(), NewFakeProvider()
+	a.LoseNextResponse()
+	b.LoseNextResponse()
+	first, err := New(pool, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := New(openPool(t, path), b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.CreateIntent(ctx, "order", "stable-key", 1250); err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, service := range []*Service{first, second} {
+		go func() {
+			<-start
+			results <- service.Attempt(ctx, "order")
+		}()
+	}
+	close(start)
+	for range 2 {
+		if err := <-results; !errors.Is(err, pgjob.ErrStop) {
+			t.Errorf("Attempt got %v, want terminal stop", err)
+		}
+	}
+	if got := a.chargeCount() + b.chargeCount(); got != 1 {
+		t.Fatalf("got %d effects across replicas, want one", got)
 	}
 }
 
