@@ -5,6 +5,7 @@ package access
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"io"
@@ -18,6 +19,24 @@ import (
 )
 
 const requestIDHeader = app.HeaderFWRequestID
+
+type peerKey struct{}
+
+type peerLog struct {
+	source, origin, client string
+}
+
+// Resolved associates validated peer details with one completion record.
+// An outer boundary passes them in context. An integrated boundary can also
+// attach them to the active writer before rejecting a request.
+func Resolved(ctx context.Context, w http.ResponseWriter, source, origin, client string) context.Context {
+	info := peerLog{source: source, origin: origin, client: client}
+	if tw, ok := w.(*trackingWriter); ok {
+		tw.peer = info
+		return ctx
+	}
+	return context.WithValue(ctx, peerKey{}, info)
+}
 
 // Wrap tracks the final HTTP status, logs a safe completion record when logger
 // is non-nil, and recovers panics that occur before a response is committed.
@@ -38,7 +57,8 @@ func Wrap(next http.Handler, logger *slog.Logger) http.Handler {
 		r.Header.Set(requestIDHeader, id)
 		w.Header().Set(requestIDHeader, id)
 
-		tw := &trackingWriter{ResponseWriter: w, requestID: id}
+		peer, _ := ctx.Value(peerKey{}).(peerLog)
+		tw := &trackingWriter{ResponseWriter: w, requestID: id, peer: peer}
 		start := time.Now()
 		defer func() {
 			p := recover()
@@ -62,11 +82,18 @@ func Wrap(next http.Handler, logger *slog.Logger) http.Handler {
 				tw.applyHeaders()
 			}
 			if logger != nil {
-				logger.Info("http request complete",
-					"request_id", id,
-					"status", tw.statusCode(),
-					"duration_ms", time.Since(start).Milliseconds(),
-				)
+				attrs := []slog.Attr{
+					slog.String("request_id", id),
+					slog.Int("status", tw.statusCode()),
+					slog.Int64("duration_ms", time.Since(start).Milliseconds()),
+				}
+				if tw.peer.source != "" {
+					attrs = append(attrs, slog.String("peer_source", tw.peer.source), slog.String("external_origin", tw.peer.origin))
+				}
+				if tw.peer.client != "" {
+					attrs = append(attrs, slog.String("client_ip", tw.peer.client))
+				}
+				logger.LogAttrs(ctx, slog.LevelInfo, "http request complete", attrs...)
 			}
 			if abort {
 				panic(p)
@@ -101,6 +128,7 @@ type trackingWriter struct {
 	code      int
 	committed bool
 	private   bool
+	peer      peerLog
 }
 
 // Private prevents a later handler from making an authenticated response public.

@@ -20,7 +20,8 @@ type Option func(*config) error
 
 type config struct {
 	rpcConfig
-	health healthConfig
+	health   healthConfig
+	boundary func(http.Handler) http.Handler
 	authConfig
 	mapper ErrorMapper
 	delay  time.Duration
@@ -35,6 +36,23 @@ func WithDrainDelay(d time.Duration) Option {
 			return errors.New("wire: drainDelay must not be negative")
 		}
 		c.delay = d
+		return nil
+	}
+}
+
+// WithBoundary installs host, proxy and browser checks before authentication.
+// Boundary denials carry request IDs and status in the server's access log.
+// Choose this option or an outer boundary.New middleware, never both.
+func WithBoundary(cfg boundary.Config) Option {
+	return func(c *config) error {
+		if c.boundary != nil {
+			return errors.New("wire: duplicate HTTP boundary")
+		}
+		mw, err := boundary.New(cfg)
+		if err != nil {
+			return err
+		}
+		c.boundary = mw
 		return nil
 	}
 }
@@ -111,7 +129,7 @@ func (s *Server) Wrap(next http.Handler) http.Handler {
 	}
 	next = s.earlyRPC(next)
 	cookieHandler := boundary.CookieProtection(next)
-	handler := access.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var dispatch http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := s.requestIdentity(r.Context(), r.Header)
 		if s.verified(ctx) {
 			access.Private(w)
@@ -123,7 +141,11 @@ func (s *Server) Wrap(next http.Handler) http.Handler {
 			}
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
-	}), s.cfg.logger)
+	})
+	if s.cfg.boundary != nil {
+		dispatch = s.cfg.boundary(dispatch)
+	}
+	handler := access.Wrap(dispatch, s.cfg.logger)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, req := s.track(r.Context())
 		if req == nil {
