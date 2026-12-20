@@ -4,8 +4,9 @@ This opt-in native integration test runs HTMLeX 1.3.0 in local Playwright
 Chromium against a Go `httptest.Server` whose requests pass through
 `wire.Server.Wrap` and `httputil.ReverseProxy`. The producer holds its second
 append fragment until the browser displays the first and posts `/ack`. Once
-the second append is visible, the browser removes the action element; the test
-checks that this abort reaches the producer and releases it. A separate form
+the second append is visible, the browser closes the page while the stream is
+still pending; the test checks that this disconnect reaches the producer and
+releases it. A separate form
 checks the request marker, multipart submitter, opted-in HTTP 422 validation
 and one successful append under a same-origin content security policy.
 
