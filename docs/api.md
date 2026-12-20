@@ -770,27 +770,16 @@ Status reads the latest observation from the Werks readiness handler. Missing, s
 
 ## Operator monitor
 
-Declare a dedicated operation with `wire.WithOperation` when constructing the server. Apply its quota with `wire.WithLimits`. Give `operator.New` the same server and operation. Both returned handlers already include `Server.Wrap` and `Server.Protect`. Mount them directly on a private mux, outside `/_fw/` and separate from the public probes. The [live HTTP tests](../operator/live_native_test.go) exercise the setup.
+Declare a dedicated operation with `wire.WithOperation` when constructing the server. Apply its quota with `wire.WithLimits`. Pass the same server to `operator.New` and put the operation in `operator.Config.Operation` alongside `ApplicationID`, `Access` and `Revision`. Both returned handlers already include `Server.Wrap` and `Server.Protect`. Mount them directly on a private mux, outside `/_fw/` and separate from the public probes. The [live HTTP tests](../operator/live_native_test.go) exercise the setup.
 
 ```go
-monitor, err := operator.New(server, operator.Config{
-	ApplicationID: "feed", Operation: readStatus,
-	Access: checkOperator, Revision: sessionRevision,
-	RPC: registry, Render: admission, Activity: activity,
-})
-if err != nil {
-	return err
-}
-mux.Handle("/ops/status", monitor.Handler())
-mux.Handle("/ops/live", monitor.StreamHandler())
+func New(server *wire.Server, cfg Config) (*Monitor, error)
+func (m *Monitor) Handler() http.Handler
+func (m *Monitor) StreamHandler() http.Handler
+func Stream(reg *rpc.Registry) *rpc.StreamDef[struct{}, Snapshot]
 ```
 
-To use the standard Werks client, replace the live mount above with the following exact route on the private mux. Stripping the RPC prefix keeps the monitor isolated from the app's RPC dispatcher. Subscribe with `stream.SubscribeWith`, an empty `struct{}{}`, `rpc.SingleAttempt()` and an `rpc.OnDone` callback that clears the displayed snapshot. Cancel when the view is disposed.
-
-```go
-stream := operator.Stream(rpc.NewRegistry())
-mux.Handle("/_fw/rpc/"+stream.Name(), http.StripPrefix("/_fw/rpc", monitor.StreamHandler()))
-```
+Mount `monitor.Handler()` at `/ops/status`. For a custom SSE client, mount `monitor.StreamHandler()` at `/ops/live`. For the standard Werks client, use `stream := operator.Stream(rpc.NewRegistry())` and register the exact path `/_fw/rpc/operator.status` on the private mux with `http.StripPrefix("/_fw/rpc", monitor.StreamHandler())`. Stripping the prefix keeps the monitor isolated from the app's RPC dispatcher. Subscribe with `stream.SubscribeWith`, an empty `struct{}{}`, `rpc.SingleAttempt()` and an `rpc.OnDone` callback that clears the displayed snapshot. Cancel when the view is disposed.
 
 Use GET for JSON. POST `{}` as `application/json` for Werks SSE. Neither accepts query parameters. Use the same credential and browser origin protections as the app. The application fixes the app ID at startup. Only a non-delegated principal with tenant and positive revision can subscribe. `Access` checks the operator role and the named app, and `Revision` reads the authoritative credential revision. Both must honor cancellation and reflect current grants. Wire checks again before each queued frame. The default is 16 subscribers, a five-second refresh, one buffered frame and a five-second write deadline.
 
