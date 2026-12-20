@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-draft.9
+
+- Added synchronous `audit.Before` acknowledgements with verified actor IDs and a safe 503 on provider failure.
+- Added opt-in `trace.Wrap` and `trace.InjectHTTP` using Werks trace contexts. Access logs carry valid trace IDs and RPC calls receive separate child spans.
+
 ## 0.1.0-draft.8
 
 - Added an opt-in Chromium test for a shared Go unary call over two HTTP/2 Extended CONNECT hops and a direct native request to the same service.
