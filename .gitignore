@@ -1,0 +1,17 @@
+/site/dist/
+/site/site
+/site/site.exe
+/.fw/
+/dist/
+*.test
+*.out
+*.prof
+*.wasm
+*.log
+.env
+.env.*
+!.env.example
+go.work
+go.work.sum
+.DS_Store
+Thumbs.db

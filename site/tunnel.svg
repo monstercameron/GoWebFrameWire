@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 530 212" role="img">
+<title>Browser calls through Wire</title>
+<defs>
+<pattern id="grid" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".95" fill="#b3c7ea"/></pattern>
+</defs>
+<rect width="530" height="212" fill="url(#grid)"/>
+<rect x="22" y="75" width="260" height="62" rx="31" fill="#f9fcff" stroke="#9db6e3" stroke-width="1.5" stroke-dasharray="4 4"/>
+<g fill="none" stroke-width="3">
+<path d="M43 96H347C393 96 374 52 421 52H495" stroke="#174fd1"/>
+<path d="M43 116H347C393 116 374 160 421 160H495" stroke="#007875"/>
+</g>
+<g fill="#174fd1"><circle cx="43" cy="96" r="5"/><path d="M504 52l-12-7v14z"/><rect x="104" y="90" width="26" height="12" rx="3"/><rect x="199" y="90" width="14" height="12" rx="3"/><rect x="425" y="46" width="23" height="12" rx="3"/></g>
+<g fill="#007875"><circle cx="43" cy="116" r="5"/><path d="M504 160l-12-7v14z"/><rect x="72" y="110" width="15" height="12" rx="3"/><rect x="154" y="110" width="34" height="12" rx="3"/><rect x="456" y="154" width="19" height="12" rx="3"/></g>
+<rect x="246" y="63" width="88" height="86" rx="16" fill="#102853"/>
+<path d="M272 85l8 20 10-20 10 20 8-20" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<g font-family="Arial,sans-serif" font-size="17" font-weight="600" fill="#102853">
+<text x="290" y="131" fill="#fff" text-anchor="middle">Wire</text>
+<text x="33" y="61">Browser</text>
+<text x="33" y="163" font-size="15" font-weight="400">One WebSocket</text>
+<text x="411" y="34" fill="#174fd1">LoadFeed</text>
+<text x="402" y="191" fill="#006761">LiveEvents</text>
+<text x="412" y="112" font-size="15" font-weight="400">HTTP/2</text>
+</g></svg>

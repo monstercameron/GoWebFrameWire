@@ -1,0 +1,69 @@
+@font-face{font-family:Barlow;src:url(fonts/barlow-latin-400-normal.woff2);font-display:swap}
+@font-face{font-family:Barlow;src:url(fonts/barlow-latin-600-normal.woff2);font-weight:600 900;font-display:swap}
+@font-face{font-family:Condensed;src:url(fonts/barlow-condensed-latin-600-normal.woff2);font-weight:600 900;font-display:swap}
+
+:root {
+  --ink:#102853;
+  --text:#374c67;
+  --accent:#174fbf;
+  --rule:#d7e2ef;
+  --fw-font-body:Barlow,Arial,sans-serif;
+  --fw-font-code:ui-monospace,Consolas,"Liberation Mono",monospace;
+}
+body { margin:0; background:#fff; color:var(--text); font:1.12rem/1.55 Barlow,Arial,sans-serif }
+#top { max-width:76rem; margin:auto; padding:0 clamp(1.15rem,4vw,3rem) }
+a { color:var(--accent); text-decoration:none; text-underline-offset:.22em }
+a:hover { text-decoration:underline }
+:focus-visible { outline:3px solid #006cbb; outline-offset:4px }
+.skip { position:absolute; left:-10000px }
+.skip:focus { left:1rem; top:1rem; padding:.6rem; background:white; z-index:3 }
+header, header a:first-child, header nav, footer { display:flex; align-items:center }
+header, footer { justify-content:space-between; gap:1rem; min-height:4.6rem; flex-wrap:wrap }
+header { border-bottom:1px solid var(--rule) }
+header > a:first-child { gap:.7rem; color:var(--ink); font-size:1.35rem; font-weight:600; letter-spacing:-.035em }
+header img { width:2rem; height:2rem }
+header nav { gap:clamp(1rem,3vw,2rem); font-size:1rem; font-weight:600 }
+#intro { display:grid; grid-template-columns:1.05fr 1fr; gap:3rem; align-items:center; padding:3.1rem 0; border-bottom:1px solid var(--rule) }
+#intro img { display:block; width:100% }
+#intro [data-variant] { color:#135d5c; background:#dff4f0; font-size:.88rem; padding:.19rem .65rem; border-radius:.35rem }
+h1,h2 { font-family:Condensed,Arial,sans-serif; color:var(--ink); font-weight:600; line-height:1.06; letter-spacing:-.022em }
+h1 { font-size:clamp(3rem,6vw,5rem); margin:.7rem 0 1rem }
+h2 { font-size:2.28rem; margin:0 0 1rem }
+h2 a { color:inherit }
+p { margin:.85rem 0 1.2rem; max-width:70ch }
+#intro p { font-size:1.26rem; line-height:1.44; max-width:44ch; margin-bottom:.7rem }
+#intro strong { font-size:1rem; color:var(--ink) }
+#reference { display:grid; grid-template-columns:14rem minmax(0,1fr); align-items:start; gap:clamp(1.8rem,5vw,5rem); padding-top:2.6rem }
+aside { font-size:1rem; position:sticky; top:1.5rem; max-height:calc(100vh - 3rem); overflow:auto; padding:.3rem .35rem .7rem }
+aside strong { color:var(--ink); font-weight:600 }
+aside nav { margin:.85rem 0 1.4rem; border-left:2px solid var(--rule) }
+aside nav a { display:block; padding:.31rem .85rem; color:var(--text); border-left:2px solid transparent; margin-left:-2px }
+aside nav a:hover, aside nav a:focus { background:#f1f6ff; border-color:var(--accent); color:var(--accent) }
+section { scroll-margin-top:1.6rem; margin-bottom:2.3rem; padding-bottom:1.6rem; border-bottom:1px solid var(--rule) }
+section:target h2 a { color:var(--accent) }
+article figure { display:block; margin:1.35rem 0; border-radius:.65rem; color:#eaf3ff; background:#112747; overflow:hidden }
+article pre { margin:0; padding:1.25rem 1.4rem; font: .94rem/1.65 var(--fw-font-code); white-space:pre-wrap; overflow-wrap:anywhere; tab-size:4 }
+article pre:focus-visible { outline-offset:-4px; outline-color:#8fc9ff }
+article code { font:inherit; color:inherit; background:transparent }
+footer { font-size:1rem; padding-bottom:1.8rem }
+@media(max-width:850px){
+  #intro { grid-template-columns:1fr; gap:1.2rem; padding:2rem 0 }
+  #intro img { max-width:29rem; justify-self:center }
+  #reference { display:block; padding-top:1.25rem }
+  aside { position:static; max-height:none; margin-bottom:.75rem }
+  aside nav { display:grid; grid-template-columns:1fr 1fr; margin-bottom:.2rem }
+  aside > a { display:none }
+  article pre { padding:1rem; font-size:.85rem }
+}
+@media(max-width:560px){
+  header { padding:1rem 0; gap:.65rem }
+  header nav { width:100%; justify-content:space-between }
+  #intro p { font-size:1.1rem }
+  aside nav a { line-height:1.35; padding:.5rem }
+  footer { gap:.4rem }
+}
+@media(prefers-contrast:more){
+  :root { --text:#000; --ink:#000; --accent:#0039a0; --rule:#202020 }
+  article figure { background:#000; color:#fff }
+  a { text-decoration:underline }
+}
