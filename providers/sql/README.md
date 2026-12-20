@@ -1,6 +1,6 @@
 # SQL providers
 
-This optional module targets Go 1.28rc1 and pins Wire at the published commit containing separate first-page and continuation statements. The application owns each `*sql.DB`, its connection limits, TLS policy, schema and shutdown. Set explicit connection timeouts. Avoid writing DSNs and raw driver errors to logs or responses.
+This optional module targets Go 1.28rc1 and pins Wire at the merged commit containing the signed upload service. The application owns each `*sql.DB`, its connection limits, TLS policy, schema and shutdown. Set explicit connection timeouts. Avoid writing DSNs and raw driver errors to logs or responses.
 
 | Package | Driver | License | Behavior |
 | --- | --- | --- | --- |
@@ -9,6 +9,12 @@ This optional module targets Go 1.28rc1 and pins Wire at the published commit co
 | `sqlite` | modernc.org/sqlite v1.64.0 | BSD-3-Clause with bundled third-party notices | Local file, foreign keys on each connection, explicit busy timeout, one writer |
 
 These maintained drivers handle protocol negotiation or the SQLite engine. The SQL module graph includes transitive tooling and test dependencies. Run `go list -m all` here to inspect it. Import only your chosen adapter. The root Wire module has no driver dependency. A file-backed SQLite database provides local single-host persistence.
+
+## PostgreSQL upload metadata
+
+Apply `pgobject.Schema`, `pgobject.IntentSchema`, `pgobject.ObjectSchema` and `pgobject.ExpiryIndex` in that order. Pass [`pgobject.New(db)`](pgobject/repository.go) and a compatible object signer to [`object.New`](../../docs/api.md#file-storage). Object bytes remain in the storage provider. The repository keeps staging keys reserved even after cleanup. Budget for one registry row per successful intent creation and never recycle a key while an old capability or worker can use it.
+
+PostgreSQL checks expiry with its own clock. Persisted deadlines truncate to microseconds. Keep server clocks synchronized. Each cleanup pass can claim 1–1000 expired rows. Choose a lease that covers the batch and make staging deletion idempotent. A stopped worker loses its lease, and another worker can reclaim the batch without waiting for a manual reset. See the [two-pool tests](pgobject/repository_test.go).
 
 ## Reference application
 
@@ -38,7 +44,11 @@ Install `pggrant.Schema` and `pgapproval.Schema` separately. A grant has one liv
 2. Authorize the signed-in user before displaying `Pending`. Treat the approval ID as a locator. Confirm or cancel only through a CSRF-protected app action. The store does not authenticate the reviewer. Keep approval input private and expire it promptly. Retain operation bindings through the retry window.
 3. On resume, reauthenticate, check expiry and recompute the binding. Claim replay in a READ COMMITTED transaction, then call `pggrant.Lock` on that transaction before consuming or replaying. It holds a shared lock against concurrent revocation. Recheck resource ownership and permissions. For a new claim, call `Consume` and commit the effect and replay result together. On a repeat, verify the stored grant and approval digests before returning any result.
 
-See the [two-pool transaction test](pgapproval/replay_test.go). The HTTP review page and MCP transport remain separate work.
+Mount [`pgapproval.NewPage`](pgapproval/page.go) on `GET /approve/{id}` and `POST /approve/{id}` outside any client shell fallback. Configure an exact HTTPS origin and preserve its public Host. The application ID scopes the pending operation. The audience identifies the user's own app session. The handler rejects bearer credentials and delegated reviewers. Supply session-bound CSRF issue and validation callbacks with tokens independent of session identifiers. Use `identity.Unauthenticated().Err()` or a typed denial for refusals. Unexpected provider errors return 503.
+
+`CheckGrant` must check the requesting client, delegation, operation, grant and current revision. `ProjectReview` must show the exact target and reviewed effect without secrets. Only the escaped projection, requesting client and operation appear as review content. A successful POST records approval or cancellation and displays a receipt. The business write is separate. Keep the transactional grant check on resume even if the page just validated the grant.
+
+See the [two-pool transaction test](pgapproval/replay_test.go). Production MCP mutation dispatch remains separate work.
 
 ## PostgreSQL outbox and job queue
 
@@ -50,7 +60,7 @@ Workers claim across the entire queue. Use a separate schema for independent tru
 
 ## Replica recovery and examples
 
-- [Feed commit](examples/feedcommit/feedcommit.go) combines approval, replay, a feed insert, a durable event and a scheduled job in one transaction. The example assumes a verified principal with tenant-wide feed write access and a trusted approval reference. Its [two-pool test](examples/feedcommit/feedcommit_test.go) checks one of each effect after a race and after a lost acknowledgement. It demonstrates the persistence boundary only.
+- [Feed commit](examples/feedcommit/feedcommit.go) combines approval, replay, a feed insert, a durable event and a scheduled job in one transaction. The example assumes a verified principal with tenant-wide feed write access and a trusted approval reference. Its [two-pool test](examples/feedcommit/feedcommit_test.go) checks one of each effect after a race and after a lost acknowledgement. The test drives the review page through a Go HTTP mux with a fixture app session and real PostgreSQL grant revisions.
 - [Signed callbacks](examples/webhook/webhook.go) use SQLite and a fake payment provider. Persist a stable downstream key before calling the provider. Reconcile an uncertain result before any retry. Production integrations need a provider-specific signature format, key rotation and known deduplication lifetime. Never retry outside a verified provider window.
 - [Replica cache](pgcache/pgcache.go) uses the event tables. Pass every affected scoped object and list key to `pgcache.Publish` in the write transaction, after locking the application rows. Allocate one local backend per replica. In a REPEATABLE READ snapshot read `pgcache.Watermarks`, then reset and run `CatchUp`. Run catch-up periodically with a deadline even if notifications are enabled. Call `Disconnect` on loss of the notification source. After a retention gap repeat the snapshot sequence. An interrupted catch-up may need a retry.
 - Hits are eventually consistent between polls. Independently authorize private reads. Read authoritative state directly where a stale result would be unsafe. Cache keys are stored in the event log, so use opaque scoped identifiers and keep secrets and personal data out of them.
