@@ -48,7 +48,7 @@ Mount [`pgapproval.NewPage`](pgapproval/page.go) on `GET /approve/{id}` and `POS
 
 `CheckGrant` must check the requesting client, delegation, operation, grant and current revision. `ProjectReview` must show the exact target and reviewed effect without secrets. Only the escaped projection, requesting client and operation appear as review content. A successful POST records approval or cancellation and displays a receipt. The business write is separate. Keep the transactional grant check on resume even if the page just validated the grant.
 
-See the [two-pool transaction test](pgapproval/replay_test.go). Production MCP mutation dispatch remains separate work.
+See the [two-pool transaction test](pgapproval/replay_test.go). For the [MCP adapter](../../mcp/README.md), construct the feed service with `NewForAudience(pool, resourceURL)`. Configure the review page application ID as `feed-app:` followed by that exact URL. Keep the human session audience separate. Use `Prepare` before review, `CheckApproval` before dispatch and `Resume` inside the action handler.
 
 ## PostgreSQL outbox and job queue
 
