@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-draft.12
+
+- Added Werks SSE checks before admission and delivery. A changed credential revision discards queued events.
+- Added a shared build window for HTTP, Werks grpcws and authenticated HTTP/2 gRPC service routes. A retired client receives the Werks reload signal without replaying a write.
+- Cache waiters now honor cancellation even when the shared fetch completes concurrently.
+
 ## 0.1.0-draft.11
 
 - Added `wire.WithTunnel` with same-origin Upgrade, explicit grpc-ws.v1 negotiation, per-OPEN authorization, closed HTTPS routing and delegated service credentials.

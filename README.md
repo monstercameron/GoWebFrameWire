@@ -25,6 +25,12 @@ Use `@main` for the latest merged development APIs. The native server wraps `htt
 
 For server-rendered pages, see [plain forms, htmx and HTMLeX](docs/html-fragments.md). The optional adapters use Werks nodes. A [tested example](fragment/submit_native_test.go) dispatches all three representations to one protected action.
 
+## Stream access and rolling deploys on main
+
+Construct a [delivery guard](delivery/delivery.go) with your authoritative credential revision lookup and stream access check. Pass `guard.HTTPOptions()...` to `s.Binding().HTTPHandler` inside `s.Wrap`. A revision change blocks the next queued SSE frame. Bind access to a fixed subscription scope and authorize changes of resource in the handler.
+
+[`rollout.New`](rollout/window.go) shares a current build, grace deadline and tolerated builds across versioned routes. Use `window.Wrap` on HTTP API routes, `window.TunnelPolicy` with a Werks gRPC WebSocket server, or `window.WrapGRPC` at the authenticated upstream HTTP/2 service. The routed bridge forwards `fw-build` for compatibility. Keep bootstrap and hashed assets outside the API check. Retain previous assets with Werks `app.WithPreviousAssets` during grace.
+
 ## Routed gRPC tunnel on main
 
 Pass [`tunnel.Config`](tunnel/tunnel_native.go) to `wire.WithTunnel` alongside `wire.WithAuthenticator`. Mount `s.Wrap` behind a host allowlist. Wire reserves `/_fw/grpc-ws`, requires a same-origin WebSocket offer, checks each registered method, and calls your delegator for a fresh service credential. Only allow application metadata the service can safely accept. Include `traceparent` to propagate a separate trace per call. Verify the delegation, tenant and resource at the upstream service. Call `s.Shutdown` with a drain deadline.

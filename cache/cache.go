@@ -246,6 +246,10 @@ func (c *Cache[T]) await(ctx context.Context, key flightKey, f *flight[T]) (T, e
 		var zero T
 		return zero, ctx.Err()
 	case <-f.done:
+		if err := ctx.Err(); err != nil {
+			var zero T
+			return zero, err
+		}
 		return f.value, f.err
 	}
 }
