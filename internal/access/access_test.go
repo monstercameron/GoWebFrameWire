@@ -37,7 +37,7 @@ func TestWrapTracksSafeRequestAndPreservesHeaders(t *testing.T) {
 		t.Fatalf("Set-Cookie values = %v, want two values", got)
 	}
 	id := rec.Header().Get(requestIDHeader)
-	if !safeRequestID(id) {
+	if !SafeRequestID(id) {
 		t.Fatalf("response request ID = %q, want a safe generated ID", id)
 	}
 	if strings.Contains(logs.String(), "secret") || strings.Contains(logs.String(), "/private") {
@@ -64,7 +64,7 @@ func TestWrapReplacesUnsafeIDAndRecoversBeforeCommit(t *testing.T) {
 		t.Fatalf("panic response retained Set-Cookie %q", got)
 	}
 	id := rec.Header().Get(requestIDHeader)
-	if !safeRequestID(id) {
+	if !SafeRequestID(id) {
 		t.Fatalf("generated request ID = %q, want a safe replacement", id)
 	}
 	if strings.Contains(logs.String(), "payload") || strings.Contains(logs.String(), "credential") || strings.Contains(logs.String(), "password") {

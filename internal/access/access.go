@@ -45,7 +45,7 @@ func Resolved(ctx context.Context, w http.ResponseWriter, source, origin, client
 func Wrap(next http.Handler, logger *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := app.RequestIDFromContext(r.Context())
-		if !safeRequestID(id) {
+		if !SafeRequestID(id) {
 			id = newRequestID()
 		}
 		ctx := rpc.WithRequestID(app.WithRequestID(r.Context(), id), id)
@@ -87,6 +87,9 @@ func Wrap(next http.Handler, logger *slog.Logger) http.Handler {
 					slog.Int("status", tw.statusCode()),
 					slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 				}
+				if tc, ok := rpc.TraceFromContext(ctx); ok {
+					attrs = append(attrs, slog.String("trace_id", tc.TraceID), slog.String("span_id", tc.SpanID))
+				}
 				if tw.peer.source != "" {
 					attrs = append(attrs, slog.String("peer_source", tw.peer.source), slog.String("external_origin", tw.peer.origin))
 				}
@@ -103,7 +106,8 @@ func Wrap(next http.Handler, logger *slog.Logger) http.Handler {
 	})
 }
 
-func safeRequestID(id string) bool {
+// SafeRequestID reports whether id is bounded and safe for structured records.
+func SafeRequestID(id string) bool {
 	if id == "" || len(id) > 128 {
 		return false
 	}

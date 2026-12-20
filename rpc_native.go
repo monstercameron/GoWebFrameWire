@@ -212,6 +212,11 @@ func (s *Server) dispatch(next rpc.HandlerFunc) rpc.HandlerFunc {
 			return nil, s.statusError(ctx, identity.Unavailable().Err())
 		}
 		defer s.release(req)
+		if tc, ok := rpc.TraceFromContext(ctx); ok {
+			// Each batch entry and nested invocation has its own span.
+			tc.TraceState = ""
+			ctx = rpc.WithTraceContext(ctx, tc.ChildSpan())
+		}
 		if p.public {
 			ctx = s.bind(ctx, identity.Principal{}, identity.Unauthenticated().Err(), false)
 			return next(ctx, call, in)
