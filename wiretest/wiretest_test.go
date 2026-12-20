@@ -61,7 +61,11 @@ func TestInvokeUsesServerAuthority(t *testing.T) {
 				if _, err := wiretest.Invoke(ctx, s, caller, query, 0); !errors.Is(err, context.Canceled) {
 					t.Errorf("canceled call got %v", err)
 				}
-				<-time.After(time.Minute)
+				foreign := rpc.Query[int, int](rpc.NewRegistry(), "feed.foreign")
+				if _, err := wiretest.Invoke(t.Context(), s, caller, foreign, 0); err == nil {
+					t.Error("foreign procedure accepted")
+				}
+				synctest.Sleep(time.Minute)
 				if _, err := wiretest.Invoke(t.Context(), s, caller, query, 0); err == nil {
 					t.Error("expired user accepted")
 				}
@@ -70,6 +74,52 @@ func TestInvokeUsesServerAuthority(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestInvokeUnavailableAuthenticatorFailsClosed(t *testing.T) {
+	contract := rpc.NewRegistry()
+	query := rpc.Query[int, int](contract, "feed.unavailable")
+	calls := 0
+	caller := wiretest.Caller{Token: "fixture-unavailable", User: identity.Principal{
+		Subject: "ada", Audience: "feed", Issuer: "test", ExpiresAt: time.Now().Add(time.Minute),
+	}, Outcome: identity.Unavailable()}
+	s := wiretest.New(t, wire.WithRegistry(contract), wire.WithAuthenticator("feed", caller),
+		wire.WithProcedure(query, func(context.Context, int) (int, error) {
+			calls++
+			return 1, nil
+		}, func(context.Context, identity.Principal) identity.Outcome { return identity.Allow() }))
+	if _, err := wiretest.Invoke(t.Context(), s, caller, query, 0); err == nil {
+		t.Fatal("unavailable authenticator returned no error")
+	}
+	if calls != 0 {
+		t.Fatalf("handler calls = %d, want 0 after authentication failure", calls)
+	}
+}
+
+func TestInvokePreservesRegisteredPolicyDenial(t *testing.T) {
+	contract := rpc.NewRegistry()
+	query := rpc.Query[int, int](contract, "feed.denied")
+	calls := 0
+	caller := wiretest.Caller{Token: "fixture-denied", User: identity.Principal{
+		Subject: "ada", Audience: "feed", Issuer: "test", ExpiresAt: time.Now().Add(time.Minute),
+	}, Outcome: identity.Allow()}
+	s := wiretest.New(t, wire.WithRegistry(contract), wire.WithAuthenticator("feed", caller),
+		wire.WithProcedure(query, func(context.Context, int) (int, error) {
+			calls++
+			return 1, nil
+		}, func(context.Context, identity.Principal) identity.Outcome { return identity.Deny("") }))
+	if _, err := wiretest.Invoke(t.Context(), s, caller, query, 0); err == nil {
+		t.Fatal("denied procedure returned no error")
+	}
+	if calls != 0 {
+		t.Fatalf("handler calls = %d, want 0 after policy denial", calls)
+	}
+}
+
+func TestInvokeSetupFailureIsReported(t *testing.T) {
+	if _, err := wire.New(wire.WithDrainDelay(-time.Second)); err == nil {
+		t.Fatal("wire.New() error = nil, want invalid setup error")
 	}
 }
 
