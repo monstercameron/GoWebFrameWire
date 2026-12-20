@@ -132,10 +132,14 @@ func (s *Server) Status() Status {
 		ObservedAt:    observed,
 		ActiveStreams: active,
 	}
+	if s.cfg.activeSSE != nil {
+		status.ActiveSSE = s.cfg.activeSSE.Load()
+	}
 	if s.logs != nil {
 		status.DroppedLogs = s.logs.Dropped()
 	}
 	if len(s.cfg.health.checks) > 0 {
+		status.Checks = len(s.cfg.health.checks)
 		status.Ready = true
 		byName := make(map[string]app.ReadinessResult, len(results))
 		for _, result := range results {
@@ -144,6 +148,7 @@ func (s *Server) Status() Status {
 		for _, check := range s.cfg.health.checks {
 			result, ok := byName[check.name]
 			if !ok || check.required != result.Required || !result.Ready || time.Since(result.CheckedAt) >= healthSnapshotMaxAge {
+				status.UnhealthyChecks++
 				if check.required {
 					status.Ready = false
 				} else {
@@ -160,9 +165,16 @@ func (s *Server) Status() Status {
 
 // Status is the latest credential-free observation of this server.
 type Status struct {
-	Ready         bool
-	Degraded      bool
-	ObservedAt    time.Time
+	Ready      bool
+	Degraded   bool
+	ObservedAt time.Time
+	// ActiveStreams is the legacy count of tracked requests, including HTTP.
 	ActiveStreams int
-	DroppedLogs   uint64
+	// ActiveSSE counts currently executing WithStream handlers.
+	ActiveSSE int64
+	// Checks counts configured readiness dependencies.
+	Checks int
+	// UnhealthyChecks includes missing, stale and failed observations.
+	UnhealthyChecks int
+	DroppedLogs     uint64
 }

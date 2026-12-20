@@ -38,7 +38,7 @@ func TestHealthOptionsUseWerksProbesAndStatus(t *testing.T) {
 	if got := probe("/ready").Code; got != http.StatusOK {
 		t.Fatalf("initial readiness got %v, want %v", got, http.StatusOK)
 	}
-	if status := server.Status(); !status.Ready || status.Degraded || status.ObservedAt.IsZero() {
+	if status := server.Status(); !status.Ready || status.Degraded || status.ObservedAt.IsZero() || status.Checks != 2 || status.UnhealthyChecks != 0 {
 		t.Fatalf("initial status got %+v, want fresh and ready", status)
 	}
 	optionalFails.Store(true)
@@ -46,7 +46,7 @@ func TestHealthOptionsUseWerksProbesAndStatus(t *testing.T) {
 	if got := probe("/ready").Code; got != http.StatusOK {
 		t.Fatalf("optional failure readiness got %v, want %v", got, http.StatusOK)
 	}
-	if status := server.Status(); !status.Ready || !status.Degraded {
+	if status := server.Status(); !status.Ready || !status.Degraded || status.UnhealthyChecks != 1 {
 		t.Fatalf("optional failure status got %+v, want ready and degraded", status)
 	}
 	if got := probe("/live").Code; got != http.StatusOK {

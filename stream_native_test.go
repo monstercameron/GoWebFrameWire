@@ -84,6 +84,9 @@ func TestProtectedStreamPropagatesRequestCancellation(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("stream handler did not start")
 	}
+	if got := server.Status().ActiveSSE; got != 1 {
+		t.Fatalf("active SSE handlers = %d, want 1", got)
+	}
 	cancel()
 	select {
 	case err := <-finished:
@@ -97,6 +100,9 @@ func TestProtectedStreamPropagatesRequestCancellation(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("HTTP stream handler did not finish")
+	}
+	if got := server.Status().ActiveSSE; got != 0 {
+		t.Fatalf("active SSE handlers after cancellation = %d, want 0", got)
 	}
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d after admitted stream cancellation", rec.Code, http.StatusOK)
