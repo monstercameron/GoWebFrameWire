@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-draft.39
+
+- Verify SQLite feed persistence across pool restarts, both MySQL affected-row modes and safe RPC responses for duplicate writes on every SQL provider.
+
 ## 0.1.0-draft.38
 
 - Add an opt-in PostgreSQL restore drill for approved feed writes, post-backup grant revocation, safe replay and transactional schema rollback. Document recovery, credential rotation and incident handling for operators.

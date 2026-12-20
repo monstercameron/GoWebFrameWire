@@ -22,6 +22,12 @@ The [feed repository](feed/repository.go) expects the handler to verify access t
 
 Open one pool at startup with `postgres.Open(ctx, dsn)`, `mysql.Open(ctx, dsn)` or `sqlite.Open(ctx, path, busyTimeout)`. Pass the pool, corresponding engine, driver's `Classify` and an application-managed cursor signing key of at least 32 bytes to `feed.New`. Use the same signing key on all replicas. The reference queries use default driver isolation. Edits compare the expected revision inside a Werks transaction, increment on an actual change and retain the old revision on identical input. Test error categories with `errors.Is`. Reauthorize before reading or writing. Never replay a write after an unknown commit outcome.
 
+MySQL uses `?` parameters and the session's transaction isolation. Error 1062 maps to `sqlstore.ErrDuplicate`. Errors 1205 and 1213 map to `sqlstore.ErrBusy`. An edit excludes unchanged bodies from the update, then checks the locked row when no row changed. This preserves absent, stale and unchanged results with either setting of `clientFoundRows`.
+
+Classified errors retain driver diagnostics for `errors.As`. When mounting the Werks RPC handler, use `rpc.WithErrorLogger` to record only the request ID and a safe category. The default internal error logger prints the cause, which can contain tenant keys. The [shared repository test](feed/repository_test.go) exercises this boundary with an actual duplicate insert on each provider.
+
+SQLite requires a writable file and an existing parent directory. A busy timeout bounds lock waits per connection. A busy write can return `sqlstore.ErrBusy` and must be rolled back. Reopening the file preserves committed records and revisions. Keep quotas that span hosts in shared storage.
+
 The optional [fw adapter](../../docs/fw-adapter.md) links all three drivers in a separate executable. Only explicit migration apply opens a database.
 
 ## Explicit migrations

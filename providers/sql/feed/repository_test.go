@@ -4,12 +4,19 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	drivermysql "github.com/go-sql-driver/mysql"
+	"github.com/monstercameron/GoWebFrameWerks/rpc"
+	wire "github.com/monstercameron/GoWebFrameWire"
 	sqlstore "github.com/monstercameron/GoWebFrameWire/providers/sql"
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/feed"
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/mysql"
@@ -19,8 +26,18 @@ import (
 )
 
 func TestRepository(t *testing.T) {
-	for _, engine := range []sqlstore.Engine{sqlstore.SQLite, sqlstore.PostgreSQL, sqlstore.MySQL} {
-		t.Run(string(engine), func(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		engine    sqlstore.Engine
+		foundRows bool
+	}{
+		{name: "sqlite", engine: sqlstore.SQLite},
+		{name: "postgres", engine: sqlstore.PostgreSQL},
+		{name: "mysql", engine: sqlstore.MySQL},
+		{name: "mysql-found-rows", engine: sqlstore.MySQL, foundRows: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			engine := tc.engine
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			var pool *sql.DB
@@ -34,7 +51,12 @@ func TestRepository(t *testing.T) {
 				pool, err = postgres.Open(ctx, dsn(t, "WIRE_POSTGRES_DSN"))
 				classify = postgres.Classify
 			case sqlstore.MySQL:
-				pool, err = mysql.Open(ctx, dsn(t, "WIRE_MYSQL_DSN"))
+				cfg, parseErr := drivermysql.ParseDSN(dsn(t, "WIRE_MYSQL_DSN"))
+				if parseErr != nil {
+					t.Fatal("invalid MySQL test DSN")
+				}
+				cfg.ClientFoundRows = tc.foundRows
+				pool, err = mysql.Open(ctx, cfg.FormatDSN())
 				classify = mysql.Classify
 			}
 			if err != nil {
@@ -150,9 +172,11 @@ func checkFeed(t *testing.T, ctx context.Context, r *feed.Repository) {
 	if err := r.Create(ctx, other, feed.Post{ID: "a", Body: "private"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Create(ctx, scope, feed.Post{ID: "a"}); !errors.Is(err, sqlstore.ErrDuplicate) {
-		t.Fatalf("got %v, want duplicate", err)
+	duplicate := r.Create(ctx, scope, feed.Post{ID: "a"})
+	if !errors.Is(duplicate, sqlstore.ErrDuplicate) {
+		t.Fatalf("got %v, want duplicate", duplicate)
 	}
+	checkPublicError(t, duplicate)
 	first, err := r.List(ctx, scope, "", 1)
 	if err != nil || len(first.Items) != 1 || first.Items[0].Value.ID != "a" || first.Next == "" {
 		t.Fatalf("first page got %+v, %v", first, err)
@@ -205,5 +229,39 @@ func checkFeed(t *testing.T, ctx context.Context, r *feed.Repository) {
 	cancel()
 	if _, err := r.Edit(stopped, scope, "a", "cancelled", 2); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled edit got %v", err)
+	}
+}
+
+// Exercise the HTTP boundary with the real classified error, including its
+// underlying provider diagnostics. Only a generic failure may reach the caller.
+func checkPublicError(t *testing.T, cause error) {
+	t.Helper()
+	reg := rpc.NewRegistry()
+	query := rpc.Query[int, int](reg, "feed.failure")
+	called := false
+	s, err := wire.New(wire.WithRegistry(reg), wire.WithPublicProcedure(query, func(context.Context, int) (int, error) {
+		called = true
+		return 0, cause
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/_fw/rpc/feed.failure", strings.NewReader("1"))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	var loggedID string
+	h := s.Binding().HTTPHandler(rpc.WithErrorLogger(func(id string, _ error) {
+		loggedID = id
+	}))
+	s.Wrap(h).ServeHTTP(w, req)
+	if !called || w.Code != http.StatusInternalServerError {
+		t.Fatalf("got called=%t, status=%d, want true, 500", called, w.Code)
+	}
+	var body map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body) != 2 || body["code"] != "internal_error" || loggedID == "" || body["request_id"] != loggedID {
+		t.Fatal("expected only an internal error code and the logged request ID")
 	}
 }
