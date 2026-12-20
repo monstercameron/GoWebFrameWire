@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-draft.33
+
+- Share configuration validation with redacted inspection, preserving explicit zero overrides and rejecting invalid Unicode file references.
+- Add internal adapters for scoped HTTPS operator snapshots and offline SQL migration plans with explicit application against a live ledger. Werks CLI wiring remains pending.
+
 ## 0.1.0-draft.32
 
 - Add an isolated Werks and Widgets console with a live operator dashboard, reviewed local draft changes, undo and redo, and a Chromium test of session revocation under a strict content security policy.

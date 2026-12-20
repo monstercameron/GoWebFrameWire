@@ -26,6 +26,14 @@ Open one pool at startup with `postgres.Open(ctx, dsn)`, `mysql.Open(ctx, dsn)` 
 
 Run migrations separately from serving. Use a dedicated pool, trusted single-statement steps, a bounded context and the complete version history starting at 1. Exclude transaction control from the steps. Use `feed.Schema(engine)` for the initial feed DDL. `migrate.Plan` checks an ordered ledger against exact statement checksums. `migrate.Apply` verifies the live ledger under a lock on a pinned connection.
 
+The internal [fw migration adapter](internal/fwmigrate/migrate.go) accepts a reviewed document up to 1 MiB. Choose `postgres`, `mysql` or `sqlite` and provide the complete ordered set of steps for that engine. Each step contains one trusted SQL statement. The database address comes separately from the operator.
+
+```json
+{"engine":"sqlite","steps":[{"version":1,"name":"init","sql":"CREATE TABLE records (id INTEGER PRIMARY KEY)"}]}
+```
+
+Offline planning checks the whole history against an empty ledger and returns version, name and checksum only. It cannot tell which changes a running database still needs. Explicit apply validates before opening a dedicated pool and uses `migrate.Apply` to check the actual ledger. Replaying the same history is safe. Treat names as public metadata. Never put credentials in names or SQL.
+
 PostgreSQL uses a transaction advisory lock. SQLite reserves the writer with `BEGIN IMMEDIATE`. Both roll back the pending batch on statement failure. MySQL uses a server-wide named lock and autocommit. Each statement gets a dirty ledger entry before execution. A crash or failed statement stops subsequent runs. With all runners stopped, inspect the actual schema and the reviewed statement. After backing up, either finish the exact change and mark that matching row clean or verify the previous schema was fully restored before removing only the uncommitted ledger entry. Never clear a dirty flag automatically. Check the stored version, name and checksum before resuming.
 
 ## PostgreSQL state shared across replicas

@@ -4,6 +4,7 @@ package config
 import (
 	"bytes"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -36,6 +37,12 @@ type Overrides struct {
 // one MiB, unknown or duplicate keys, case-conflicting keys, trailing data and
 // invalid duration or secret reference values. The reader is not closed.
 func Decode(r io.Reader) (Config, error) {
+	return decode(r, nil)
+}
+
+// decode optionally records which settings were present before defaults.
+// Presence matters when the manifest explicitly sets a duration to zero.
+func decode(r io.Reader, report *Report) (Config, error) {
 	if r == nil {
 		return Config{}, errors.New("config: document: reader is nil")
 	}
@@ -53,7 +60,9 @@ func Decode(r io.Reader) (Config, error) {
 		return Config{}, err
 	}
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(b, &fields); err != nil {
+	// Reject invalid Unicode before decoding a file reference. Substituting
+	// replacement characters could make a reference resolve to another file.
+	if err := jsonv2.Unmarshal(b, &fields); err != nil {
 		return Config{}, errors.New("config: document: invalid configuration")
 	}
 	c := Config{Secrets: make(map[string]SecretRef)}
@@ -67,6 +76,9 @@ func Decode(r io.Reader) (Config, error) {
 			return Config{}, errors.New("config: drainDelay: invalid duration")
 		}
 		c.DrainDelay = d
+		if report != nil {
+			report.Source = "json"
+		}
 	}
 	if raw, ok := fields["secrets"]; ok {
 		var entries map[string]json.RawMessage
@@ -203,47 +215,37 @@ func scanValue(dec *json.Decoder, path string) error {
 	if !ok {
 		return nil
 	}
-	switch d {
-	case '{':
-		seen := make(map[string]struct{})
-		folded := make(map[string]string)
-		for dec.More() {
-			keyToken, err := dec.Token()
-			if err != nil {
-				return errors.New("config: document: invalid JSON")
-			}
-			key := keyToken.(string)
-			if _, ok := seen[key]; ok {
-				return fmt.Errorf("config: %s: duplicate key", objectPath(path, key))
-			}
-			seen[key] = struct{}{}
-			lower := strings.ToLower(key)
-			if prior, ok := folded[lower]; ok && prior != key {
-				return fmt.Errorf("config: %s: case-conflicting key", objectPath(path, key))
-			}
-			folded[lower] = key
-			if path == "" && key != "drainDelay" && key != "secrets" {
-				return fmt.Errorf("config: %s: unknown field", safePath(key))
-			}
-			if err := scanValue(dec, objectPath(path, key)); err != nil {
-				return err
-			}
-		}
-		_, err := dec.Token()
+	// Only the root and its secrets map can contain child values. Reject
+	// unexpected containers before descending into untrusted nested data.
+	if d != '{' || path != "" && path != "secrets" {
+		return errors.New("config: document: unexpected nested value")
+	}
+	seen := make(map[string]struct{})
+	folded := make(map[string]string)
+	for dec.More() {
+		keyToken, err := dec.Token()
 		if err != nil {
 			return errors.New("config: document: invalid JSON")
 		}
-	case '[':
-		for dec.More() {
-			if err := scanValue(dec, path); err != nil {
-				return err
-			}
+		key := keyToken.(string)
+		if _, ok := seen[key]; ok {
+			return fmt.Errorf("config: %s: duplicate key", objectPath(path, key))
 		}
-		_, err := dec.Token()
-		if err != nil {
-			return errors.New("config: document: invalid JSON")
+		seen[key] = struct{}{}
+		lower := strings.ToLower(key)
+		if prior, ok := folded[lower]; ok && prior != key {
+			return fmt.Errorf("config: %s: case-conflicting key", objectPath(path, key))
 		}
-	default:
+		folded[lower] = key
+		if path == "" && key != "drainDelay" && key != "secrets" {
+			return fmt.Errorf("config: %s: unknown field", safePath(key))
+		}
+		if err := scanValue(dec, objectPath(path, key)); err != nil {
+			return err
+		}
+	}
+	_, err = dec.Token()
+	if err != nil {
 		return errors.New("config: document: invalid JSON")
 	}
 	return nil
