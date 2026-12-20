@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-draft.15
+
+- Correct SQL keyset pagination. Development callers must now set `ReaderConfig.ListAfterSQL` with placeholders for tenant, cursor values and limit. `ListSQL` handles the first page only. Reject invalid UTF-8 before serializing scope claims.
+
 ## 0.1.0-draft.14
 
 - Use Werks v1.14.2 for the server and transport peers to preserve early replies. Retain the independent v1.13.1 contract probe.

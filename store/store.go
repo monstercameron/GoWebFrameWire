@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/monstercameron/GoWebFrameWerks/db"
 )
@@ -54,24 +55,25 @@ type Page[T any] struct {
 	Next  Cursor
 }
 
-// ReaderConfig describes one stable, tenant-filtered SQL query pair. ReadSQL must
-// accept tenant and key as its first two arguments. ListSQL must accept tenant as
-// its first argument, then arguments from AfterArgs, then the fetch limit. ListSQL
-// must order by a stable tuple with a unique final tie-breaker and return records
-// in that order. Position returns a JSON value consumed by AfterArgs. Cursors
+// ReaderConfig describes tenant-filtered SQL queries. ReadSQL accepts tenant
+// and key. ListSQL accepts tenant and fetch limit for the first page.
+// ListAfterSQL accepts tenant, the values from AfterArgs, then the fetch limit.
+// Order both lists by the same stable tuple with a unique tie-breaker.
+// Position returns a JSON value consumed by AfterArgs. Cursors
 // are signed but readable, so use non-sensitive scope and ordering values.
 type ReaderConfig[T any] struct {
-	QueryID    string
-	Order      string
-	ReadSQL    string
-	ListSQL    string
-	MaxPage    int
-	CursorTTL  time.Duration
-	SigningKey []byte
-	Scan       func(db.Scanner) (Record[T], error)
-	Position   func(T) ([]byte, error)
-	AfterArgs  func([]byte) ([]any, error)
-	Now        func() time.Time
+	QueryID      string
+	Order        string
+	ReadSQL      string
+	ListSQL      string
+	ListAfterSQL string
+	MaxPage      int
+	CursorTTL    time.Duration
+	SigningKey   []byte
+	Scan         func(db.Scanner) (Record[T], error)
+	Position     func(T) ([]byte, error)
+	AfterArgs    func([]byte) ([]any, error)
+	Now          func() time.Time
 }
 
 // Reader executes typed reads using a caller-owned database/sql provider.
@@ -86,6 +88,7 @@ type Reader[T any] struct {
 func New[T any](q db.Queryer, cfg ReaderConfig[T]) (*Reader[T], error) {
 	if q == nil || strings.TrimSpace(cfg.QueryID) == "" || strings.TrimSpace(cfg.Order) == "" ||
 		strings.TrimSpace(cfg.ReadSQL) == "" || strings.TrimSpace(cfg.ListSQL) == "" ||
+		strings.TrimSpace(cfg.ListAfterSQL) == "" || !utf8.ValidString(cfg.QueryID) || !utf8.ValidString(cfg.Order) ||
 		cfg.MaxPage < 1 || cfg.MaxPage > 1000 || cfg.CursorTTL <= 0 || len(cfg.SigningKey) < 32 ||
 		cfg.Scan == nil || cfg.Position == nil || cfg.AfterArgs == nil {
 		return nil, ErrInvalidArgument
@@ -135,9 +138,11 @@ func (r *Reader[T]) List(ctx context.Context, scope Scope, after Cursor, limit i
 			return Page[T]{}, err
 		}
 	}
+	query := r.cfg.ListSQL
 	args := make([]any, 0, 2)
 	args = append(args, scope.Tenant)
 	if after != "" {
+		query = r.cfg.ListAfterSQL
 		values, err := r.cfg.AfterArgs(position)
 		if err != nil {
 			return Page[T]{}, fmt.Errorf("store: decode cursor position: %w", err)
@@ -145,7 +150,7 @@ func (r *Reader[T]) List(ctx context.Context, scope Scope, after Cursor, limit i
 		args = append(args, values...)
 	}
 	args = append(args, limit+1)
-	rows, err := r.q.QueryContext(ctx, r.cfg.ListSQL, args...)
+	rows, err := r.q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return Page[T]{}, fmt.Errorf("store: list records: %w", err)
 	}
@@ -254,7 +259,8 @@ func (r *Reader[T]) verify(cursor Cursor, scope Scope) ([]byte, error) {
 }
 
 func validScope(scope Scope) error {
-	if strings.TrimSpace(scope.Tenant) == "" || strings.TrimSpace(scope.Principal) == "" {
+	if strings.TrimSpace(scope.Tenant) == "" || strings.TrimSpace(scope.Principal) == "" ||
+		!utf8.ValidString(scope.Tenant) || !utf8.ValidString(scope.Principal) {
 		return ErrInvalidArgument
 	}
 	return nil

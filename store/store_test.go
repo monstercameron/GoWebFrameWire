@@ -129,7 +129,7 @@ func TestListReappliesTenantAndFetchesOneExtraRow(t *testing.T) {
 	database := sql.OpenDB(stubConnector{state: state})
 	t.Cleanup(func() { _ = database.Close() })
 	reader, err := New(database, ReaderConfig[string]{
-		QueryID: "posts-v1", Order: "created_at,id", ReadSQL: "read", ListSQL: "list",
+		QueryID: "posts-v1", Order: "created_at,id", ReadSQL: "read", ListSQL: "list", ListAfterSQL: "list-after",
 		MaxPage: 2, CursorTTL: time.Minute, SigningKey: []byte("0123456789abcdef0123456789abcdef"),
 		Scan: func(scanner db.Scanner) (Record[string], error) {
 			var value string
@@ -150,6 +150,14 @@ func TestListReappliesTenantAndFetchesOneExtraRow(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	missing := reader.cfg
+	missing.ListAfterSQL = "  "
+	if _, err := New(database, missing); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("missing continuation SQL got %v, want invalid argument", err)
+	}
+	if _, err := reader.List(t.Context(), Scope{Tenant: "t", Principal: "\xff"}, "", 1); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("invalid UTF-8 principal got %v, want invalid argument", err)
 	}
 	scope := Scope{Tenant: "tenant-north", Principal: "user-7:grant-2"}
 	page, err := reader.List(context.Background(), scope, "", 2)
@@ -230,7 +238,10 @@ type stubConn struct{ state *queryState }
 func (stubConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("unsupported") }
 func (stubConn) Close() error                        { return nil }
 func (stubConn) Begin() (driver.Tx, error)           { return nil, errors.New("unsupported") }
-func (c stubConn) QueryContext(_ context.Context, _ string, args []driver.NamedValue) (driver.Rows, error) {
+func (c stubConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	if (query != "list" || len(args) != 2) && (query != "list-after" || len(args) != 3) {
+		return nil, errors.New("statement and bind count mismatch")
+	}
 	c.state.mu.Lock()
 	defer c.state.mu.Unlock()
 	c.state.queryCount++

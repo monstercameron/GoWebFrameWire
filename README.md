@@ -51,6 +51,10 @@ Use `trace.Wrap(s.Wrap(handler), false)` to propagate a W3C version-00 trace wit
 
 For mandatory auditing, call `audit.Before(ctx, op, sink, effect)` **after** checking resource access. It records an attempt and blocks the effect on sink failure, cancellation or credential expiry. Use the same application transaction for both writes when they must commit together. The [protected action test](telemetry_native_test.go) shows the separate audit sink and diagnostic logger.
 
+## SQL pagination on main
+
+Configure [`store.ReaderConfig`](store/store.go) with two ordered list statements. For example, the first page can use `WHERE tenant = ? ORDER BY id LIMIT ?`. Set `ListAfterSQL` to the same selection with `WHERE tenant = ? AND id > ? ORDER BY id LIMIT ?` and return the last ID from `AfterArgs`. Use the driver's parameter syntax. Both queries must apply the same authorization filters. The reader verifies the cursor against the tenant, principal scope, query, order and expiry before issuing continuation SQL.
+
 ## Testing on main
 
 Use `wiretest.New` and `wiretest.Invoke` to exercise registered procedures with a test caller. [The scoped reader example](wiretest/wiretest_test.go) uses `wiretest.NewMemoryReader` and the bounded cache to test isolation. Fixture cursors are unsigned. Exercise authenticated pagination and durable transactions separately against the chosen database.
