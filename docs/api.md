@@ -121,7 +121,7 @@ For a configured Wire bridge require a complete route table and installed OPEN i
 
 ## Host routing
 
-Package gateway. Host routing is a separate process with its own configuration and option type. Build it through the proposed fw serve gateway mode. A gateway forwarding an opaque socket can enforce connection limits only.
+The [gateway package](../gateway/gateway_native.go) runs on a separate, caller-owned listener. It forwards traffic to one fixed HTTP or HTTPS origin per public host. Procedure policy stays in the application. The `fw serve` gateway mode is still proposed.
 
 ```go
 type Gateway struct {
@@ -131,18 +131,24 @@ type Gateway struct {
 type Option func(*config) error
 
 type Upstream struct {
-	Target    *url.URL
-	ReadyPath string
+	Target  *url.URL
+	Ready   func(context.Context) error
+	Limiter *rpc.ConcurrencyLimiter
 }
 
 func New(opts ...Option) (*Gateway, error)
 func WithUpstream(host string, upstream Upstream) Option
 func WithTrustedProxies(prefixes ...netip.Prefix) Option
 func (g *Gateway) Handler() http.Handler
+func (g *Gateway) Ready(ctx context.Context) error
 func (g *Gateway) Shutdown(ctx context.Context) error
 ```
 
-Reject in-process middleware options on gateway routes. Use a TLS ingress verified for Extended CONNECT on each hop. The gateway returns 503 for a host without healthy targets. Remain ready while another host is routable unless draining. Report per-host limits and pressure only to authorized operators.
+Supply a fast, cancellation-aware readiness snapshot for each host and a separate Werks limiter per app. A missing route or failed check returns 503. Transport errors return 502. `Ready` succeeds when at least one app is ready and admission is open. Mount it on a separate management listener with a bounded context. `Shutdown` stops admission and waits for active requests, including HTTP/1.1 upgrades. A canceled drain context cancels the remaining requests. The caller also shuts down the listener.
+
+Only trust explicit proxy prefixes whose operators replace incoming forwarding headers. Each trusted proxy must send `X-Forwarded-For`. Werks resolves the client, host and scheme before Wire rebuilds the forwarded headers. Configure the app to trust the gateway's direct address. Do not grant access based on custom identity headers.
+
+[Two-hop TLS HTTP/2 tests](../gateway/http2_native_test.go) verify framed bytes, response trailers and stream cancellation. [Upgrade tests](../gateway/upgrade_native_test.go) cover HTTP/1.1. CONNECT receives 501. Keep RFC 8441 traffic on a separate verified path until the gateway supports it.
 
 Wire delegates peer resolution to Werks v1.14.2 app.ResolvePeer. Use wire.WithBoundary to validate the incoming host and public origin before authentication and routing. Integrated boundary denials get request IDs and completion logs. Use boundary.New outside Wrap for independent composition if you handle rejected requests separately. Choose one installation.
 
