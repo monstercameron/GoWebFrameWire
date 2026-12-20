@@ -63,10 +63,10 @@ func TestDelegatedHTTPQuery(t *testing.T) {
 	input := func(_ context.Context, in args) (args, error) { return in, nil }
 	output := func(_ context.Context, out row) (result, error) { return result{Body: out.Body}, nil }
 	foreign := rpc.Query[args, row](rpc.NewRegistry(), "feed.load")
-	adapter, err := New(s, cfg,
-		WithQueryTool(query, "feed_read", "feed:read", input, output),
-		WithQueryTool(foreign, "foreign_feed", "feed:read", input, output),
-	)
+	if _, err := New(s, cfg, WithQueryTool(foreign, "foreign_feed", "feed:read", input, output)); err == nil {
+		t.Fatal("registered foreign query under a protected name")
+	}
+	adapter, err := New(s, cfg, WithQueryTool(query, "feed_read", "feed:read", input, output))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,9 +112,6 @@ func TestDelegatedHTTPQuery(t *testing.T) {
 	}
 	if got := call("tools/call", "feed_read", http.StatusOK); !strings.Contains(got, "visible posts") {
 		t.Fatalf("query failed: %s", got)
-	}
-	if got := call("tools/call", "foreign_feed", http.StatusOK); !strings.Contains(got, "query tool failed") || strings.Contains(got, "feed.load") || strings.Contains(got, "visible posts") {
-		t.Fatalf("foreign procedure got %s, want redacted error", got)
 	}
 	auth.principal.Scopes = nil
 	if list := call("tools/list", "", http.StatusOK); strings.Contains(list, "feed_read") {

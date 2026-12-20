@@ -322,7 +322,7 @@ Ignore returned values unless the outcome explicitly allows use. Rotate atomical
 
 ## Production MCP
 
-The optional [MCP adapter](../mcp/README.md) mounts stateless Streamable HTTP with the official Go SDK. Configure a dedicated Wire server for the resource audience. Its binding supplies the registry. Configure PerAgent quotas through Wire. Keep developer MCP in fw. The query API below is implemented. WithApprovalPage and WithActionTool remain proposals.
+The optional [MCP adapter](../mcp/README.md) mounts stateless Streamable HTTP with the official Go SDK. Configure a dedicated Wire server for the resource audience. Its binding supplies the registry. Configure PerAgent quotas through Wire. Keep developer MCP in fw. Queries and actions both require exact protected Werks declarations. Provide the review page URL separately for each action.
 
 ```go
 type Server struct {
@@ -342,7 +342,12 @@ type ResourceConfig struct {
 func New(s *wire.Server, resource ResourceConfig, opts ...Option) (*Server, error)
 func (s *Server) Handler() http.Handler
 
-func WithApprovalPage(page *url.URL) Option
+type ActionBinding[In any] struct {
+	Prepare func(context.Context, In) (string, error)
+	Resume  func(context.Context, In, string) error
+}
+
+func ApprovalReference(ctx context.Context) (string, bool)
 
 func WithQueryTool[Args, In, Out, Result any](
 	proc *rpc.QueryDef[In, Out],
@@ -352,8 +357,9 @@ func WithQueryTool[Args, In, Out, Result any](
 ) Option
 
 func WithActionTool[Args, In, Out, Result any](
-	action *commit.Action[In, Out],
-	name, scope string,
+	proc *rpc.ActionDef[In, Out],
+	name, scope, approvalPageBase string,
+	binding ActionBinding[In],
 	input func(context.Context, Args) (In, error),
 	output func(context.Context, Out) (Result, error),
 ) Option
@@ -361,7 +367,7 @@ func WithActionTool[Args, In, Out, Result any](
 
 Start with no tools. Derive schemas from Args and Result. These can be the shared Go types when safe. The callbacks restrict model-visible fields while the registered handler keeps its original In and Out. Verify the declared scope in addition to normal procedure policy. Dispatch through rpc.Invoke.
 
-Mount MCP outside app cookie authentication. Reject the application audience as an MCP resource at startup. Never reuse an ambient app principal or pass an MCP token to an ordinary RPC endpoint. Only the registered adapter may invoke an opted-in procedure under the verified delegated context. Require a fixed trusted HTTPS approval page for mutating tools. Only a transaction-bound action registered in the same server can become a mutating tool. Refuse absent approval and replay providers at startup. The adapter carries a verified, invocation-bound approval reference in server context. Missing or invalid proof on a delegated call fails before the business callback. The tool cannot supply a browser execution mode. No automatic stream conversion.
+Mount MCP outside app cookie authentication. Reject the application audience as an MCP resource at startup. Never reuse an ambient app principal or pass an MCP token to an ordinary RPC endpoint. Only the registered adapter may invoke an opted-in procedure under the verified delegated context. Require a fixed trusted HTTPS approval page for mutating tools. Startup checks the exact protected declaration, both projections and both approval callbacks. Prepare persists the reviewed input. Resume must verify the client's reference against that record and current authority before dispatch. The action handler reads ApprovalReference from context. It must recheck the binding and consume approval transactionally with the write and replay result. Wire cannot inspect the application's transaction or enforce its implementation. The tool cannot supply a browser execution mode. No automatic stream conversion.
 
 ## Assistant drafts
 
@@ -649,7 +655,7 @@ func Bind[In, Out any](
 
 Require a nonempty operation ID, positive retention and deterministic versioned encoding. Hash the normalized input used by apply. Scope keys to the canonical operation across transports and distinguish delegated from direct calls. Bind the grant and approval ID to the immutable replay record for delegated work. Never return a previous grant’s result.
 
-The SQL module implements a private SSR page through [`pgapproval.NewPage`](../providers/sql/pgapproval/page.go). Mount it on the app origin with the [human session and grant checks](../providers/sql/README.md). The [SDK fixture](../mcp/elicitation_test.go) verifies URL elicitation and continuation handling separately. The production MCP action adapter remains proposed.
+The SQL module implements a private SSR page through [`pgapproval.NewPage`](../providers/sql/pgapproval/page.go). Mount it on the app origin with the [human session and grant checks](../providers/sql/README.md). The [SDK fixture](../mcp/elicitation_test.go) verifies URL elicitation and continuation handling separately. The [action adapter test](../mcp/action_test.go) checks that a client reply cannot bypass server authorization.
 
 Prepare stores an expiring request and the exact reviewed input. Pending serves the trusted review page after user verification. Confirm conditionally changes that same pending record after CSRF and user checks. Consume must compare the persisted approval with the freshly derived key, grant, revision, digest and expiry and atomically transition approved to consumed. Cancel invalidates pending or approved work conditionally. Reject confirmation after cancellation or consumption. Require approval whenever the server principal is Delegated, for MCP and in-app calls alike.
 

@@ -14,9 +14,10 @@ import (
 func TestWithQueryToolValidatesAndRegisters(t *testing.T) {
 	contract := rpc.NewRegistry()
 	query := rpc.Query[int, string](contract, "feed.read")
-	srv, err := wire.New(wire.WithRegistry(contract), wire.WithPublicProcedure(query, func(_ context.Context, n int) (string, error) {
-		return "feed", nil
-	}))
+	handler := func(_ context.Context, n int) (string, error) { return "feed", nil }
+	srv, err := wire.New(wire.WithRegistry(contract),
+		wire.WithAuthenticator(testResource, &resourceAuthenticator{principal: resourcePrincipal(), outcome: identity.Allow()}),
+		wire.WithProcedure(query, handler, func(context.Context, identity.Principal) identity.Outcome { return identity.Allow() }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,6 +25,13 @@ func TestWithQueryToolValidatesAndRegisters(t *testing.T) {
 	input := func(_ context.Context, args struct{ Limit int }) (int, error) { return args.Limit, nil }
 	output := func(_ context.Context, result string) (struct{ Value string }, error) {
 		return struct{ Value string }{Value: result}, nil
+	}
+	public, err := wire.New(wire.WithRegistry(contract), wire.WithPublicProcedure(query, handler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WithQueryTool(query, "feed_search", "feed:read", input, output)(&config{wire: public}); err == nil {
+		t.Fatal("registered public procedure as delegated tool")
 	}
 	c := &config{wire: srv}
 	if err := WithQueryTool(query, "feed_search", "feed:read", input, output)(c); err != nil {
@@ -72,18 +80,18 @@ func TestQueryToolScopeAndSafeErrors(t *testing.T) {
 	if !hasScope(p, "posts:read") || hasScope(p, "posts:write") {
 		t.Fatal("hasScope() did not match only the exact declared scope")
 	}
-	if got := safeQueryError(context.Background(), errors.New("private backend detail")).Error(); got != "query tool failed" {
-		t.Fatalf("safeQueryError() = %q, want redacted error", got)
+	if got := safeToolError(context.Background(), errors.New("private backend detail")).Error(); got != "tool failed" {
+		t.Fatalf("safeToolError() = %q, want redacted error", got)
 	}
-	if got := safeQueryError(context.Background(), fmt.Errorf("private backend detail: %w", context.Canceled)); got != context.Canceled {
+	if got := safeToolError(context.Background(), fmt.Errorf("private backend detail: %w", context.Canceled)); got != context.Canceled {
 		t.Fatalf("wrapped cancellation got %v, want only context.Canceled", got)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if !errors.Is(safeQueryError(ctx, errors.New("private backend detail")), context.Canceled) {
-		t.Fatal("safeQueryError() did not preserve cancellation")
+	if !errors.Is(safeToolError(ctx, errors.New("private backend detail")), context.Canceled) {
+		t.Fatal("safeToolError() did not preserve cancellation")
 	}
-	if !errors.Is(safeQueryError(context.Background(), context.DeadlineExceeded), context.DeadlineExceeded) {
-		t.Fatal("safeQueryError() did not preserve downstream deadline")
+	if !errors.Is(safeToolError(context.Background(), context.DeadlineExceeded), context.DeadlineExceeded) {
+		t.Fatal("safeToolError() did not preserve downstream deadline")
 	}
 }

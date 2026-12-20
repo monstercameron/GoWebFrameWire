@@ -4,7 +4,9 @@ package feedcommit
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,7 +48,9 @@ type Result struct {
 // installs every schema explicitly and owns the pool's lifetime.
 type Service struct {
 	pool      *sql.DB
+	audience  string
 	approvals *pgapproval.Store
+	grants    *pggrant.Store
 	events    *pgevent.Topic[feedEvent]
 	jobs      *pgjob.Queue
 }
@@ -58,10 +62,23 @@ type feedEvent struct {
 // New returns a feed commit service. It does not apply schema or take pool
 // ownership.
 func New(pool *sql.DB) (*Service, error) {
+	return NewForAudience(pool, "feed")
+}
+
+// NewForAudience returns a feed commit service bound to one exact credential
+// audience. It does not apply schema or take pool ownership.
+func NewForAudience(pool *sql.DB, audience string) (*Service, error) {
 	if pool == nil {
 		return nil, errors.New("feedcommit: database pool is required")
 	}
+	if audience == "" || strings.TrimSpace(audience) != audience {
+		return nil, errors.New("feedcommit: a trimmed audience is required")
+	}
 	approvals, err := pgapproval.New(pool)
+	if err != nil {
+		return nil, err
+	}
+	grants, err := pggrant.New(pool)
 	if err != nil {
 		return nil, err
 	}
@@ -73,25 +90,102 @@ func New(pool *sql.DB) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{pool: pool, approvals: approvals, events: events, jobs: jobs}, nil
+	return &Service{pool: pool, audience: audience, approvals: approvals, grants: grants, events: events, jobs: jobs}, nil
+}
+
+// Prepare records a pending approval for the exact canonical post and replay
+// key after checking that the delegated grant is still live. The returned
+// reference is opaque and expires no later than five minutes or the caller's
+// credential, whichever comes first.
+func (s *Service) Prepare(ctx context.Context, principal identity.Principal, operationID string, post Post) (string, error) {
+	if err := s.validateDelegated(ctx, principal, operationID, post); err != nil {
+		return "", err
+	}
+	current, err := s.grants.Revision(ctx, principal)
+	if err != nil {
+		return "", fmt.Errorf("feedcommit: check delegated grant: %w", err)
+	}
+	if current != principal.Revision {
+		return "", pggrant.ErrConflict
+	}
+	input, err := canonicalPost(post)
+	if err != nil {
+		return "", fmt.Errorf("feedcommit: encode prepared post: %w", err)
+	}
+	if len(input) > pgapproval.MaxInputBytes {
+		return "", errors.New("feedcommit: post exceeds approval limit")
+	}
+	referenceBytes := make([]byte, 32)
+	if _, err := rand.Read(referenceBytes); err != nil {
+		return "", fmt.Errorf("feedcommit: create approval reference: %w", err)
+	}
+	reference := base64.RawURLEncoding.EncodeToString(referenceBytes)
+	now := time.Now()
+	expiresAt := now.Add(5 * time.Minute)
+	if principal.ExpiresAt.Before(expiresAt) {
+		expiresAt = principal.ExpiresAt
+	}
+	key := replayKey(principal, operationID)
+	approval := pgapproval.Approval{
+		ID: reference, Key: key, GrantID: principal.GrantID, Revision: principal.Revision,
+		Digest: rpc.ReplayDigest(input), ExpiresAt: expiresAt,
+	}
+	if err := s.approvals.Prepare(ctx, approval, input); err != nil {
+		return "", err
+	}
+	return reference, nil
+}
+
+// CheckApproval returns a trusted binding for an exact, confirmed post after
+// rechecking the caller's current delegated authority. It does not commit the
+// post, so callers can pass the result to rpc.Invoke.
+func (s *Service) CheckApproval(ctx context.Context, principal identity.Principal, reference, operationID string, post Post) (pgapproval.Approval, error) {
+	if err := s.validateDelegated(ctx, principal, operationID, post); err != nil {
+		return pgapproval.Approval{}, err
+	}
+	input, err := canonicalPost(post)
+	if err != nil {
+		return pgapproval.Approval{}, fmt.Errorf("feedcommit: encode checked post: %w", err)
+	}
+	if len(input) > pgapproval.MaxInputBytes {
+		return pgapproval.Approval{}, errors.New("feedcommit: post exceeds approval limit")
+	}
+	current, err := s.grants.Revision(ctx, principal)
+	if err != nil {
+		return pgapproval.Approval{}, fmt.Errorf("feedcommit: check delegated grant: %w", err)
+	}
+	if current != principal.Revision {
+		return pgapproval.Approval{}, pggrant.ErrConflict
+	}
+	return s.approvals.Resume(ctx, reference, replayKey(principal, operationID), principal.GrantID, principal.Revision, input)
+}
+
+func (s *Service) validateDelegated(ctx context.Context, principal identity.Principal, operationID string, post Post) error {
+	if s == nil || s.pool == nil || s.approvals == nil || s.grants == nil || ctx == nil ||
+		principal.Audience != s.audience || !principal.Delegated || principal.ExpiresAt.IsZero() || !time.Now().Before(principal.ExpiresAt) ||
+		!slices.Contains(principal.Scopes, "feed:write") || !validID(operationID) || !validID(post.FeedID) ||
+		!validID(principal.Tenant) || len(post.Body) == 0 || len(post.Body) > pgapproval.MaxInputBytes {
+		return errors.New("feedcommit: invalid delegated post")
+	}
+	return nil
+}
+
+func replayKey(principal identity.Principal, operationID string) rpc.ReplayKey {
+	application := applicationID
+	if principal.Audience != "feed" {
+		application += ":" + principal.Audience
+	}
+	return rpc.ReplayKey{
+		Application: application, Tenant: principal.Tenant, Issuer: principal.Issuer, Subject: principal.Subject,
+		Client: principal.ClientID, Delegation: delegation, Method: postMethod, OperationID: operationID,
+	}
 }
 
 // Resume resolves an opaque reference against the verified agent and exact
 // post. The operation ID stays stable across retries. Commit rechecks the
 // grant under lock and admits a consumed approval only for authorized replay.
 func (s *Service) Resume(ctx context.Context, principal identity.Principal, reference, operationID string, post Post) (Result, error) {
-	if s == nil || s.approvals == nil || principal.Audience != "feed" || !principal.Delegated || !time.Now().Before(principal.ExpiresAt) || !slices.Contains(principal.Scopes, "feed:write") || !validID(operationID) || !validID(post.FeedID) || len(post.Body) == 0 || len(post.Body) > pgapproval.MaxInputBytes {
-		return Result{}, errors.New("feedcommit: invalid continuation")
-	}
-	input, err := canonicalPost(post)
-	if err != nil {
-		return Result{}, fmt.Errorf("feedcommit: encode resumed post: %w", err)
-	}
-	key := rpc.ReplayKey{
-		Application: applicationID, Tenant: principal.Tenant, Issuer: principal.Issuer, Subject: principal.Subject,
-		Client: principal.ClientID, Delegation: delegation, Method: postMethod, OperationID: operationID,
-	}
-	approval, err := s.approvals.Resume(ctx, reference, key, principal.GrantID, principal.Revision, input)
+	approval, err := s.CheckApproval(ctx, principal, reference, operationID, post)
 	if err != nil {
 		return Result{}, err
 	}
@@ -107,10 +201,10 @@ func (s *Service) Commit(ctx context.Context, principal identity.Principal, appr
 	if s == nil || s.pool == nil || ctx == nil || !validID(post.FeedID) || !validID(principal.Tenant) || len(post.Body) == 0 || len(post.Body) > pgapproval.MaxInputBytes {
 		return Result{}, errors.New("feedcommit: incomplete post request")
 	}
-	if principal.Audience != "feed" || !slices.Contains(principal.Scopes, "feed:write") ||
+	if principal.Audience != s.audience || !slices.Contains(principal.Scopes, "feed:write") ||
 		!principal.Delegated || principal.ExpiresAt.IsZero() || !time.Now().Before(principal.ExpiresAt) ||
 		approval.GrantID != principal.GrantID || approval.Revision != principal.Revision ||
-		approval.Key.Application != applicationID || approval.Key.Method != postMethod ||
+		approval.Key.Application != replayKey(principal, approval.Key.OperationID).Application || approval.Key.Method != postMethod ||
 		approval.Key.Delegation != delegation || !validID(approval.Key.OperationID) || approval.ID == "" ||
 		!samePrincipalScope(approval.Key, principal) ||
 		!time.Now().Before(approval.ExpiresAt) {

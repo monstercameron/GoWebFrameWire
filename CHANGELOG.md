@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-draft.28
+
+- Add opt-in MCP actions with typed projections, protected admission on each round trip and URL-based human review. Bind PostgreSQL feed approvals to the exact resource audience and verified grant.
+
 ## 0.1.0-draft.27
 
 - Bind adapter admission to exact protected Werks declarations. Resolve confirmed PostgreSQL approvals across instances and reauthorize replay without trusting echoed input.

@@ -3,10 +3,12 @@ package mcp
 import (
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	wire "github.com/monstercameron/GoWebFrameWire"
@@ -148,9 +150,7 @@ func validateResourceConfig(cfg ResourceConfig) error {
 		return errors.New("mcp: resource URL and application audience are required")
 	}
 	u := cfg.URL
-	if u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" ||
-		u.Host != strings.ToLower(u.Host) || u.Hostname() == "" || strings.HasSuffix(u.Hostname(), ".") ||
-		u.Path == "" || !strings.HasPrefix(u.Path, "/") || path.Clean(u.Path) != u.Path || strings.HasSuffix(u.Path, "/") || u.EscapedPath() != u.Path {
+	if !canonicalEndpoint(u) {
 		return errors.New("mcp: resource URL must be a canonical HTTPS URL with a clean path")
 	}
 	if cfg.ApplicationAudience == u.String() {
@@ -162,7 +162,7 @@ func validateResourceConfig(cfg ResourceConfig) error {
 	seen := make(map[string]struct{}, len(cfg.Issuers))
 	for _, issuer := range cfg.Issuers {
 		parsed, err := url.Parse(issuer)
-		if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || parsed.String() != issuer {
+		if err != nil || parsed.Scheme != "https" || !canonicalAuthority(parsed.Host) || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || parsed.RawFragment != "" || parsed.RawPath != "" || parsed.Opaque != "" || parsed.String() != issuer {
 			return errors.New("mcp: expected a trusted HTTPS issuer URL")
 		}
 		if _, ok := seen[issuer]; ok {
@@ -173,7 +173,7 @@ func validateResourceConfig(cfg ResourceConfig) error {
 	seen = make(map[string]struct{}, len(cfg.Origins))
 	for _, origin := range cfg.Origins {
 		parsed, err := url.Parse(origin)
-		if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" || origin != parsed.Scheme+"://"+parsed.Host || parsed.Host != strings.ToLower(parsed.Host) {
+		if err != nil || parsed.Scheme != "https" || !canonicalAuthority(parsed.Host) || parsed.User != nil || parsed.Path != "" || parsed.RawPath != "" || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || parsed.RawFragment != "" || parsed.Opaque != "" || origin != parsed.Scheme+"://"+parsed.Host || parsed.Host != strings.ToLower(parsed.Host) {
 			return errors.New("mcp: origins must be canonical HTTPS origins")
 		}
 		if _, ok := seen[origin]; ok {
@@ -182,6 +182,79 @@ func validateResourceConfig(cfg ResourceConfig) error {
 		seen[origin] = struct{}{}
 	}
 	return nil
+}
+
+// canonicalEndpoint reports whether u is a canonical HTTPS MCP endpoint URL.
+// Its authority has a canonical host and optional non-default port, and its
+// non-root path contains no escapes or dot segments.
+func canonicalEndpoint(u *url.URL) bool {
+	if u == nil || u.Scheme != "https" || !canonicalAuthority(u.Host) || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" || u.Opaque != "" || u.RawPath != "" {
+		return false
+	}
+	return u.Path != "" && u.Path != "/" && strings.HasPrefix(u.Path, "/") && path.Clean(u.Path) == u.Path && !strings.HasSuffix(u.Path, "/") && u.EscapedPath() == u.Path
+}
+
+func canonicalAuthority(authority string) bool {
+	if authority == "" || authority != strings.ToLower(authority) {
+		return false
+	}
+	host := authority
+	if strings.HasPrefix(authority, "[") {
+		close := strings.IndexByte(authority, ']')
+		if close < 0 {
+			return false
+		}
+		host = authority[:close+1]
+		rest := authority[close+1:]
+		if rest != "" {
+			if !strings.HasPrefix(rest, ":") || !canonicalPort(rest[1:]) {
+				return false
+			}
+		}
+		ip := net.ParseIP(authority[1:close])
+		return ip != nil && ip.To4() == nil && "["+ip.String()+"]" == host
+	}
+	if strings.ContainsAny(authority, "[]") {
+		return false
+	}
+	if colon := strings.LastIndexByte(authority, ':'); colon >= 0 {
+		host = authority[:colon]
+		if !canonicalPort(authority[colon+1:]) {
+			return false
+		}
+	}
+	if host == "" || strings.HasSuffix(host, ".") {
+		return false
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.To4() != nil && ip.String() == host
+	}
+	if len(host) > 253 {
+		return false
+	}
+	numericHost := true
+	for _, label := range strings.Split(host, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, c := range label {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+			if c < '0' || c > '9' {
+				numericHost = false
+			}
+		}
+	}
+	return !numericHost
+}
+
+func canonicalPort(port string) bool {
+	if port == "" {
+		return false
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n > 0 && n <= 65535 && n != 443 && strconv.Itoa(n) == port
 }
 
 func originAllowed(cfg ResourceConfig, values []string) bool {

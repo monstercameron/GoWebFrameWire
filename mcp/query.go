@@ -7,12 +7,13 @@ import (
 	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
+	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/identity"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const maxQueryResultBytes = 1 << 20
+const maxToolResultBytes = 1 << 20
 
 // WithQueryTool opts a typed RPC query into MCP under a model-facing name and
 // delegated scope. Args and Result define the projected MCP input and output;
@@ -30,14 +31,9 @@ func WithQueryTool[Args, In, Out, Result any](
 		if proc == nil || *proc == (rpc.QueryDef[In, Out]{}) || input == nil || output == nil {
 			return errors.New("mcp: missing query tool binding or projection")
 		}
-		if name == "" || strings.TrimSpace(name) != name || strings.HasPrefix(strings.ToLower(name), "fw_") || scope == "" || strings.TrimSpace(scope) != scope {
-			return errors.New("mcp: invalid query tool name or scope")
-		}
-		if c.tools == nil {
-			c.tools = make(map[string]tool)
-		}
-		if _, exists := c.tools[name]; exists {
-			return errors.New("mcp: duplicate query tool name")
+		admit, err := wire.BindAdmission(c.wire, proc)
+		if err != nil {
+			return err
 		}
 		binding := c.wire.Binding()
 		install := func(server *sdk.Server) error {
@@ -50,32 +46,45 @@ func WithQueryTool[Args, In, Out, Result any](
 				if !ok || !principal.Delegated || !hasScope(principal, scope) {
 					return nil, zero, errors.New("access denied")
 				}
-				in, err := input(ctx, args)
+				var projected Result
+				err := admit(ctx, func(ctx context.Context) error {
+					in, err := input(ctx, args)
+					if err != nil {
+						return err
+					}
+					out, err := rpc.Invoke[In, Out](ctx, binding, proc, in)
+					if err != nil {
+						return err
+					}
+					projected, err = output(ctx, out)
+					if err != nil {
+						return err
+					}
+					return checkResult(ctx, projected)
+				})
 				if err != nil {
-					return nil, zero, safeQueryError(ctx, err)
-				}
-				out, err := rpc.Invoke[In, Out](ctx, binding, proc, in)
-				if err != nil {
-					return nil, zero, safeQueryError(ctx, err)
-				}
-				projected, err := output(ctx, out)
-				if err != nil {
-					return nil, zero, safeQueryError(ctx, err)
-				}
-				encoded, err := json.Marshal(projected)
-				if err != nil || len(encoded) > maxQueryResultBytes {
-					return nil, zero, errors.New("query result unavailable")
-				}
-				if err := ctx.Err(); err != nil {
-					return nil, zero, err
+					return nil, zero, safeToolError(ctx, err)
 				}
 				return nil, projected, nil
 			})
 			return nil
 		}
-		c.tools[name] = tool{scope: scope, install: install}
-		return nil
+		return c.registerTool(name, scope, install)
 	}
+}
+
+func (c *config) registerTool(name, scope string, install func(*sdk.Server) error) error {
+	if name == "" || strings.TrimSpace(name) != name || strings.HasPrefix(strings.ToLower(name), "fw_") || scope == "" || strings.TrimSpace(scope) != scope {
+		return errors.New("mcp: invalid tool name or scope")
+	}
+	if c.tools == nil {
+		c.tools = make(map[string]tool)
+	}
+	if _, exists := c.tools[name]; exists {
+		return errors.New("mcp: duplicate tool name")
+	}
+	c.tools[name] = tool{scope: scope, install: install}
+	return nil
 }
 
 func hasScope(p identity.Principal, scope string) bool {
@@ -87,7 +96,15 @@ func hasScope(p identity.Principal, scope string) bool {
 	return false
 }
 
-func safeQueryError(ctx context.Context, cause error) error {
+func checkResult[T any](ctx context.Context, value T) error {
+	encoded, err := json.Marshal(value)
+	if err != nil || len(encoded) > maxToolResultBytes {
+		return errors.New("tool result unavailable")
+	}
+	return ctx.Err()
+}
+
+func safeToolError(ctx context.Context, cause error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -97,5 +114,5 @@ func safeQueryError(ctx context.Context, cause error) error {
 	if errors.Is(cause, context.DeadlineExceeded) {
 		return context.DeadlineExceeded
 	}
-	return errors.New("query tool failed")
+	return errors.New("tool failed")
 }
