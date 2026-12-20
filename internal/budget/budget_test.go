@@ -28,6 +28,8 @@ func TestReferenceValidate(t *testing.T) {
 		want bool
 	}{
 		{name: "reference budgets fit", want: true},
+		{name: "zero stream queue", edit: func(r *Reference) { r.StreamQueueKiB = 0 }},
+		{name: "zero connections", edit: func(r *Reference) { r.Connections = 0 }},
 		{name: "overflowing stream counts", edit: func(r *Reference) { r.StreamsPerSocket = math.MaxInt }},
 		{name: "overflowing connection counts", edit: func(r *Reference) { r.Connections = math.MaxInt }},
 		{name: "unrepresentable queue size", edit: func(r *Reference) { r.AppQueueMiB, r.ProcessMemoryMiB = math.MaxInt, math.MaxInt }},

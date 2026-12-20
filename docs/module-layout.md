@@ -52,6 +52,23 @@ go -C path\to\consumer test ./...
 The root's external-package `chain_test.go` imports Wire by its module path
 and exercises it through `net/http`, `net/http/httptest` and ordinary
 middleware functions. This anchors the package boundary without adding a
-consumer dependency. A clean consumer using a published pseudo-version still
-requires a pushed root commit; that publication check is pending until the
-module has a published revision.
+consumer dependency.
+
+## Clean consumer evidence
+
+On Windows ARM64, Go 1.28rc1 resolved the first pushed root revision as
+`v0.0.0-20261220110236-5a6c627824f2`. A standalone module with no replacement
+directives verified this dependency and passed the external tests and example.
+This checks the HTTP helper only. Repeat with the candidate revision for each
+release. From a fresh empty directory, copy `chain_test.go` from that revision
+and run the following commands.
+
+```sh
+export GOWORK=off
+go mod init example.com/consumer
+go get github.com/monstercameron/GoWebFrameWire@v0.0.0-20261220110236-5a6c627824f2
+go mod tidy
+go mod verify
+go list -m all
+go test -count=1 ./...
+```
