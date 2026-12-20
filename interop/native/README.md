@@ -63,4 +63,4 @@ nested module. Application feed types continue to use the JSON fixture.
 
 `TestGRPCWSTunnelSharesNativeFeedPeer` compares the same feed query and bidirectional events over native h2c and the Werks HTTP/1.1 WebSocket proxy. It verifies half-close, trailers and InvalidArgument. The proxy sends `application/grpc` without a subtype, so this isolated JSON-only test peer uses `grpc.ForceServerCodec(jsonCodec{})`. Mixed JSON and protobuf services need explicit codec negotiation.
 
-The [browser fixture](../ingress/) verifies HTTP/2 Extended CONNECT independently. Neither fixture proves a browser gRPC call over that ingress or production authorization parity.
+The [browser fixture](../ingress/) sends a typed unary call over two HTTP/2 Extended CONNECT hops with a separate binary codec. Production authorization parity and browser protobuf interoperability remain open.

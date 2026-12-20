@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-draft.8
+
+- Added an opt-in Chromium test for a shared Go unary call over two HTTP/2 Extended CONNECT hops and a direct native request to the same service.
+- Verify the Wasm caller in CI and reject missing, ambiguous or failed terminal status before returning unary data in the fixture.
+
 ## 0.1.0-draft.7
 
 - Added `wire.WithBoundary` to resolve trusted peers before authentication and record rejected requests.

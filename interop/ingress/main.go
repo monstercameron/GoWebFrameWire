@@ -39,8 +39,29 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	grpcLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		log.Fatal(err)
+	}
+	grpcProtocols := new(http.Protocols)
+	grpcProtocols.SetHTTP2(true)
+	grpcServer := &http.Server{
+		Handler:   http.HandlerFunc(grpcProbeHandler),
+		TLSConfig: serverTLS(cert),
+		Protocols: grpcProtocols,
+	}
+	go serve(grpcServer, grpcLn)
+	grpcURL := fmt.Sprintf("https://%s", grpcLn.Addr())
+	roots := x509.NewCertPool()
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		log.Fatal(err)
+	}
+	roots.AddCert(leaf)
+	grpcClient := probeClient(roots)
+
 	backend := &http.Server{
-		Handler:   http.HandlerFunc(backendHandler),
+		Handler:   backendHandler(grpcURL, grpcClient),
 		TLSConfig: serverTLS(cert),
 		HTTP2:     &http.HTTP2Config{EnableConnectProtocol: true},
 	}
@@ -56,7 +77,7 @@ func main() {
 		log.Fatal(err)
 	}
 	s := &http.Server{
-		Handler:   ingressHandler(fmt.Sprintf("https://%s/ws", backendLn.Addr()), backendMode),
+		Handler:   ingressHandler(fmt.Sprintf("https://%s/ws", backendLn.Addr()), backendMode, probeClient(roots)),
 		TLSConfig: serverTLS(cert),
 		HTTP2:     &http.HTTP2Config{EnableConnectProtocol: true},
 	}
@@ -82,13 +103,14 @@ func serve(s *http.Server, ln net.Listener) {
 	}
 }
 
-func ingressHandler(backendURL, backendMode string) http.Handler {
-	transport := &http.Transport{
-		TLSClientConfig:   &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}, // Probe certificates are ephemeral and loopback-only.
-		ForceAttemptHTTP2: true,
-		HTTP2:             &http.HTTP2Config{},
-	}
-	client := &http.Client{Transport: transport}
+func probeClient(roots *x509.CertPool) *http.Client {
+	return &http.Client{Transport: &http.Transport{
+		TLSClientConfig:   &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+		ForceAttemptHTTP2: true, HTTP2: &http.HTTP2Config{},
+	}}
+}
+
+func ingressHandler(backendURL, backendMode string, client *http.Client) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -140,9 +162,7 @@ func ingressHandler(backendURL, backendMode string) http.Handler {
 			if err := pipeWriter.Close(); err != nil && !errors.Is(err, io.ErrClosedPipe) {
 				fmt.Fprintf(os.Stdout, "INGRESS pipe_writer_close_error=%q\n", err)
 			}
-			if err := <-copyDone; err != nil && !errors.Is(err, io.ErrClosedPipe) && r.Context().Err() == nil {
-				fmt.Fprintf(os.Stdout, "INGRESS upstream_copy_error=%q\n", err)
-			}
+			joinCopy(r, copyDone, "upstream")
 		}()
 		response, err := client.Do(upstream)
 		if err != nil {
@@ -152,7 +172,7 @@ func ingressHandler(backendURL, backendMode string) http.Handler {
 			return
 		}
 		defer response.Body.Close()
-		defer transport.CloseIdleConnections()
+		defer client.CloseIdleConnections()
 		fmt.Fprintf(os.Stdout, "INGRESS upstream_method=%q upstream_proto=%q upstream_http_version=%q upstream_status=%d\n", upstream.Method, upstream.Header.Get(":protocol"), response.Proto, response.StatusCode)
 		if response.StatusCode != http.StatusOK {
 			http.Error(w, "backend rejected Extended CONNECT", http.StatusBadGateway)
@@ -188,6 +208,22 @@ func ingressHandler(backendURL, backendMode string) http.Handler {
 			}
 		}
 	})
+}
+
+// joinCopy reports an early pump failure. If the peer finished first, unblock
+// the outstanding request read and wait for the pump before returning.
+func joinCopy(r *http.Request, done <-chan error, hop string) {
+	select {
+	case err := <-done:
+		if err != nil && !errors.Is(err, io.ErrClosedPipe) && r.Context().Err() == nil {
+			fmt.Fprintf(os.Stdout, "INGRESS %s_copy_error=%q\n", hop, err)
+		}
+	default:
+		if err := r.Body.Close(); err != nil {
+			log.Printf("closing CONNECT body: %v", err)
+		}
+		<-done // Closing the request body interrupts the pending read.
+	}
 }
 
 func bridgeHTTP1Upgrade(w http.ResponseWriter, r *http.Request, client *http.Client, backendURL string) {
@@ -239,9 +275,7 @@ func bridgeHTTP1Upgrade(w http.ResponseWriter, r *http.Request, client *http.Cli
 		if err := socket.Close(); err != nil {
 			fmt.Fprintf(os.Stdout, "INGRESS backend_http1_close_error=%q\n", err)
 		}
-		if err := <-copyDone; err != nil && r.Context().Err() == nil {
-			fmt.Fprintf(os.Stdout, "INGRESS backend_http1_copy_error=%q\n", err)
-		}
+		joinCopy(r, copyDone, "backend_http1")
 	}()
 	buf := make([]byte, 32*1024)
 	for {
@@ -265,53 +299,59 @@ func bridgeHTTP1Upgrade(w http.ResponseWriter, r *http.Request, client *http.Cli
 	}
 }
 
-func backendHandler(w http.ResponseWriter, r *http.Request) {
-	if r.ProtoMajor == 1 && r.Method == http.MethodGet && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-		backendHTTP1Upgrade(w, r)
-		return
-	}
-	protocol := r.Header.Get(":protocol")
-	fmt.Fprintf(os.Stdout, "BACKEND method=%q proto=%q http_version=%q host=%q\n", r.Method, protocol, r.Proto, r.Host)
-	if r.Method != http.MethodConnect || protocol != "websocket" {
-		http.Error(w, "expected Extended CONNECT", http.StatusNotImplemented)
-		return
-	}
-	if subprotocol := r.Header.Get("Sec-WebSocket-Protocol"); subprotocol != "" {
-		w.Header().Set("Sec-WebSocket-Protocol", strings.Split(subprotocol, ",")[0])
-	}
-	w.WriteHeader(http.StatusOK)
-	controller := http.NewResponseController(w)
-	if err := controller.Flush(); err != nil {
-		fmt.Fprintf(os.Stdout, "BACKEND flush_error=%q\n", err)
-		return
-	}
-	reader := bufio.NewReader(r.Body)
-	if err := writeFrame(w, 1, []byte("backend-accepted")); err != nil {
-		fmt.Fprintf(os.Stdout, "BACKEND greeting_error=%q\n", err)
-		return
-	}
-	if err := controller.Flush(); err != nil {
-		fmt.Fprintf(os.Stdout, "BACKEND greeting_flush_error=%q\n", err)
-		return
-	}
-	for {
-		opcode, payload, err := readFrame(reader)
-		if err != nil {
-			if !errors.Is(err, io.EOF) && r.Context().Err() == nil {
-				fmt.Fprintf(os.Stdout, "BACKEND frame_read_error=%q\n", err)
-			}
+func backendHandler(grpcURL string, grpcClient *http.Client) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor == 1 && r.Method == http.MethodGet && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			backendHTTP1Upgrade(w, r)
 			return
 		}
-		fmt.Fprintf(os.Stdout, "BACKEND websocket_frame opcode=%d bytes=%d\n", opcode, len(payload))
-		if err := writeFrame(w, opcode, payload); err != nil {
-			fmt.Fprintf(os.Stdout, "BACKEND frame_write_error=%q\n", err)
+		protocol := r.Header.Get(":protocol")
+		fmt.Fprintf(os.Stdout, "BACKEND method=%q proto=%q http_version=%q host=%q\n", r.Method, protocol, r.Proto, r.Host)
+		if r.Method != http.MethodConnect || protocol != "websocket" {
+			http.Error(w, "expected Extended CONNECT", http.StatusNotImplemented)
+			return
+		}
+		if headerHasToken(r.Header, "Sec-WebSocket-Protocol", "grpc-ws.v1") {
+			grpcWebSocketHandler(w, r, grpcURL, grpcClient)
+			return
+		}
+		if subprotocol := r.Header.Get("Sec-WebSocket-Protocol"); subprotocol != "" {
+			w.Header().Set("Sec-WebSocket-Protocol", strings.Split(subprotocol, ",")[0])
+		}
+		w.WriteHeader(http.StatusOK)
+		controller := http.NewResponseController(w)
+		if err := controller.Flush(); err != nil {
+			fmt.Fprintf(os.Stdout, "BACKEND flush_error=%q\n", err)
+			return
+		}
+		reader := bufio.NewReader(r.Body)
+		if err := writeFrame(w, 1, []byte("backend-accepted")); err != nil {
+			fmt.Fprintf(os.Stdout, "BACKEND greeting_error=%q\n", err)
 			return
 		}
 		if err := controller.Flush(); err != nil {
-			fmt.Fprintf(os.Stdout, "BACKEND frame_flush_error=%q\n", err)
+			fmt.Fprintf(os.Stdout, "BACKEND greeting_flush_error=%q\n", err)
 			return
 		}
-	}
+		for {
+			opcode, payload, err := readFrame(reader)
+			if err != nil {
+				if !errors.Is(err, io.EOF) && r.Context().Err() == nil {
+					fmt.Fprintf(os.Stdout, "BACKEND frame_read_error=%q\n", err)
+				}
+				return
+			}
+			fmt.Fprintf(os.Stdout, "BACKEND websocket_frame opcode=%d bytes=%d\n", opcode, len(payload))
+			if err := writeFrame(w, opcode, payload); err != nil {
+				fmt.Fprintf(os.Stdout, "BACKEND frame_write_error=%q\n", err)
+				return
+			}
+			if err := controller.Flush(); err != nil {
+				fmt.Fprintf(os.Stdout, "BACKEND frame_flush_error=%q\n", err)
+				return
+			}
+		}
+	})
 }
 
 func backendHTTP1Upgrade(w http.ResponseWriter, r *http.Request) {
