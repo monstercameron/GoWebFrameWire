@@ -95,6 +95,9 @@ func TestCommitAcrossTwoPools(t *testing.T) {
 			t.Fatal("approval page did not bind the form to the session CSRF token")
 		}
 
+		if _, err := serviceB.Resume(ctx, principal, approval.ID, approval.Key.OperationID, post); !errors.Is(err, pgapproval.ErrNotFound) {
+			t.Fatalf("pending resume = %v, want missing", err)
+		}
 		if got := countApprovalState(t, ctx, poolA, approval.ID, "approved"); got != 0 {
 			t.Fatalf("approved rows before confirmation = %d, want 0", got)
 		}
@@ -131,7 +134,12 @@ func TestCommitAcrossTwoPools(t *testing.T) {
 		if got := countFor(t, ctx, poolB, approval.Key.OperationID); got != [3]int{} {
 			t.Fatalf("confirmation executed effects %v, want [0 0 0]", got)
 		}
-		if _, err := serviceB.Commit(ctx, principal, approval, post); err != nil {
+		changed := post
+		changed.Body = []byte("changed")
+		if _, err := serviceB.Resume(ctx, principal, approval.ID, approval.Key.OperationID, changed); !errors.Is(err, pgapproval.ErrNotFound) {
+			t.Fatalf("altered post = %v, want missing", err)
+		}
+		if _, err := serviceB.Resume(ctx, principal, approval.ID, approval.Key.OperationID, post); err != nil {
 			t.Fatalf("commit confirmed post through second pool: %v", err)
 		}
 		assertOnce(t, ctx, poolB, approval.Key.OperationID)
@@ -215,7 +223,7 @@ func TestCommitAcrossTwoPools(t *testing.T) {
 			go func(service *Service) {
 				defer wg.Done()
 				<-start
-				result, err := service.Commit(ctx, principal, approval, post)
+				result, err := service.Resume(ctx, principal, approval.ID, approval.Key.OperationID, post)
 				results <- commitResult{result: result, err: err}
 			}(service)
 		}
@@ -244,7 +252,7 @@ func TestCommitAcrossTwoPools(t *testing.T) {
 		if _, err := serviceA.Commit(ctx, principal, approval, post); err != nil {
 			t.Fatalf("first commit: %v", err)
 		}
-		got, err := serviceB.Commit(ctx, principal, approval, post)
+		got, err := serviceB.Resume(ctx, principal, approval.ID, approval.Key.OperationID, post)
 		if err != nil || !got.Replayed || !bytes.Equal(got.PublicBytes, []byte(publicReceipt)) {
 			t.Fatalf("retry after lost acknowledgement = (%+v, %v), want safe replay", got, err)
 		}
@@ -257,7 +265,7 @@ func TestCommitAcrossTwoPools(t *testing.T) {
 		if _, err := grants.Revoke(ctx, principal, principal.Revision); err != nil {
 			t.Fatalf("revoke grant: %v", err)
 		}
-		if _, err := serviceB.Commit(ctx, principal, approval, post); err == nil {
+		if _, err := serviceB.Resume(ctx, principal, approval.ID, approval.Key.OperationID, post); err == nil {
 			t.Fatal("replayed result after grant revocation")
 		}
 		assertOnce(t, ctx, poolB, approval.Key.OperationID)

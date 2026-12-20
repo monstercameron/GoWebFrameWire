@@ -85,6 +85,16 @@ func TestProtectedProcedureAdmissionAcrossBatchSSRAndLocalDispatch(t *testing.T)
 		}
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		ctx = rpc.WithSSRDispatch(ctx, binding, req)
+		admit, err := wire.BindAdmission(server, mutate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := admit(ctx, func(context.Context) error {
+			t.Fatal("SSR admission allowed action preparation")
+			return nil
+		}); err == nil {
+			t.Fatal("SSR action admission succeeded")
+		}
 		got, err := outer.Call(ctx, 5)
 		if err != nil || got != 16 {
 			t.Fatalf("SSR outer.Call = (%d, %v), want (16, nil)", got, err)
@@ -99,6 +109,28 @@ func TestProtectedProcedureAdmissionAcrossBatchSSRAndLocalDispatch(t *testing.T)
 			t.Fatal("SSR action call succeeded, want mutation rejection")
 		}
 		assertDispatchCounts(t, checks, counts, map[string]int{"wire.dispatch.outer": 1, "wire.dispatch.inner": 1}, map[string]int{"outer": 1, "inner": 1})
+	})
+
+	t.Run("detached context cannot retain unused adapter admission", func(t *testing.T) {
+		ctx, err := server.Authenticate(context.Background(), validCredential(t), "web-app")
+		if err != nil {
+			t.Fatal(err)
+		}
+		admit, err := wire.BindAdmission(server, inner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var retained context.Context
+		if err := admit(ctx, func(ctx context.Context) error {
+			retained = context.WithoutCancel(ctx)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rpc.Invoke[int, int](retained, binding, inner, 1); err != nil {
+			t.Fatal(err)
+		}
+		assertDispatchCounts(t, checks, counts, map[string]int{"wire.dispatch.inner": 2}, map[string]int{"inner": 1})
 	})
 
 	t.Run("local Invoke admits protected query, nested query and action", func(t *testing.T) {

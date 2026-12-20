@@ -63,6 +63,7 @@ Package wire. The development server accepts query and action handlers through W
 ```go
 func WithRegistry(contract *rpc.Registry) Option
 func WithProcedure[In, Out any](proc Unary[In, Out], handler func(context.Context, In) (Out, error), check Admission) Option
+func BindAdmission[In, Out any](s *Server, proc Unary[In, Out]) (func(context.Context, func(context.Context) error) error, error)
 func WithPublicProcedure[In, Out any](proc Unary[In, Out], handler func(context.Context, In) (Out, error)) Option
 func WithStream[In, Out any](proc *rpc.StreamDef[In, Out], handler func(context.Context, In, *rpc.StreamWriter[Out]) error, check Admission) Option
 func WithForm[In, Out any](proc rpc.FormProc[In, Out], decode func(map[string][]string) (In, error), handler func(context.Context, In) (Out, error), check Admission) Option
@@ -72,6 +73,8 @@ func (s *Server) Binding() *rpc.Binding
 func WithMethod[In, Out any](proc Unary[In, Out], method grpcws.Method[In, Out]) Option
 func WithStreamMethod[In, Out any](proc *rpc.StreamDef[In, Out], method grpcws.Method[In, Out]) Option
 ```
+
+BindAdmission validates an exact protected declaration at startup. Use the returned function when an adapter must check identity, permissions and limits before preparing a request. Its callback can call rpc.Invoke with the admitted context once for the same operation without a second charge. Return before waiting for a human decision. Admit each continuation separately.
 
 Mount FormHandler(proc.Name) at the Werks form endpoint. Serve streams and uploads at /_fw/rpc/<name> inside Wrap. The wrapper admits those paths before parsing, holds concurrency until the response ends and cancels at credential expiry. Do not rewrite a different URL into the RPC path after Wrap or mount the binding directly outside Wire. Apply Werks body and memory limits at declaration and WithLimits for concurrency. Independent limits on multipart fields, parts and disk use and per-frame revocation checks remain open.
 

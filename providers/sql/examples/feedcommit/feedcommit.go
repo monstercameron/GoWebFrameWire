@@ -76,6 +76,28 @@ func New(pool *sql.DB) (*Service, error) {
 	return &Service{pool: pool, approvals: approvals, events: events, jobs: jobs}, nil
 }
 
+// Resume resolves an opaque reference against the verified agent and exact
+// post. The operation ID stays stable across retries. Commit rechecks the
+// grant under lock and admits a consumed approval only for authorized replay.
+func (s *Service) Resume(ctx context.Context, principal identity.Principal, reference, operationID string, post Post) (Result, error) {
+	if s == nil || s.approvals == nil || principal.Audience != "feed" || !principal.Delegated || !time.Now().Before(principal.ExpiresAt) || !slices.Contains(principal.Scopes, "feed:write") || !validID(operationID) || !validID(post.FeedID) || len(post.Body) == 0 || len(post.Body) > pgapproval.MaxInputBytes {
+		return Result{}, errors.New("feedcommit: invalid continuation")
+	}
+	input, err := canonicalPost(post)
+	if err != nil {
+		return Result{}, fmt.Errorf("feedcommit: encode resumed post: %w", err)
+	}
+	key := rpc.ReplayKey{
+		Application: applicationID, Tenant: principal.Tenant, Issuer: principal.Issuer, Subject: principal.Subject,
+		Client: principal.ClientID, Delegation: delegation, Method: postMethod, OperationID: operationID,
+	}
+	approval, err := s.approvals.Resume(ctx, reference, key, principal.GrantID, principal.Revision, input)
+	if err != nil {
+		return Result{}, err
+	}
+	return s.Commit(ctx, principal, approval, post)
+}
+
 // Commit writes an approved post and its event and job atomically. It locks
 // current grant authority before either executing or returning a stored result.
 // The caller must supply a verified principal and a trusted approval binding.

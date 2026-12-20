@@ -182,17 +182,21 @@ func (s *Store) transition(ctx context.Context, tx *sql.Tx, approval Approval, s
 }
 
 func validate(approval Approval) error {
+	if approval.ExpiresAt.IsZero() {
+		return errors.New("pgapproval: zero expiry")
+	}
+	return validateBinding(approval)
+}
+
+func validateBinding(approval Approval) error {
 	k := approval.Key
 	for _, field := range [...]string{approval.ID, approval.GrantID, k.Application, k.Subject, k.Issuer, k.Tenant, k.Client, k.Delegation, k.Method, k.OperationID} {
-		if field == "" || len(field) > 1024 || strings.TrimSpace(field) != field {
+		if field == "" || len(field) > 1024 || strings.TrimSpace(field) != field || strings.ContainsRune(field, 0) {
 			return errors.New("pgapproval: invalid approval binding")
 		}
 	}
 	if approval.Revision == 0 || approval.Revision > math.MaxInt64 {
 		return errors.New("pgapproval: invalid principal revision")
-	}
-	if approval.ExpiresAt.IsZero() {
-		return errors.New("pgapproval: zero expiry")
 	}
 	return nil
 }

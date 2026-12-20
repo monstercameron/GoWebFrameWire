@@ -30,11 +30,12 @@ type rpcConfig struct {
 }
 
 type procedure struct {
-	install func(*rpc.Binding) http.Handler
-	form    http.Handler
-	early   bool
-	op      identity.Operation
-	public  bool
+	declaration interface{ Name() string }
+	install     func(*rpc.Binding) http.Handler
+	form        http.Handler
+	early       bool
+	op          identity.Operation
+	public      bool
 }
 
 // WithRPCMetrics records completed Werks dispatches in a caller-owned registry.
@@ -103,24 +104,77 @@ func registerProcedure[In, Out any](proc Unary[In, Out], handler func(context.Co
 		if handler == nil || (!public && check == nil) {
 			return errors.New("wire: missing RPC handler or admission")
 		}
-		// Accept only concrete Werks declarations. An embedded marker must not
-		// be able to substitute a different procedure name for the same binding.
-		var name string
-		switch p := proc.(type) {
-		case *rpc.QueryDef[In, Out]:
-			if p != nil && *p != (rpc.QueryDef[In, Out]{}) {
-				name = p.Name()
-			}
-		case *rpc.ActionDef[In, Out]:
-			if p != nil && *p != (rpc.ActionDef[In, Out]{}) {
-				name = p.Name()
-			}
-		}
-		return c.register(name, check, public, false, func(b *rpc.Binding) http.Handler {
+		name := unaryName(proc)
+		if err := c.register(name, check, public, false, func(b *rpc.Binding) http.Handler {
 			rpc.Handle(b, proc, handler)
 			return nil
-		})
+		}); err != nil {
+			return err
+		}
+		p := c.procedures[name]
+		p.declaration = proc
+		c.procedures[name] = p
+		return nil
 	}
+}
+
+// Only concrete Werks declarations can identify a binding. Embedded markers
+// cannot substitute another name or an incomparable value.
+func unaryName[In, Out any](proc Unary[In, Out]) string {
+	switch p := proc.(type) {
+	case *rpc.QueryDef[In, Out]:
+		if p != nil && *p != (rpc.QueryDef[In, Out]{}) {
+			return p.Name()
+		}
+	case *rpc.ActionDef[In, Out]:
+		if p != nil && *p != (rpc.ActionDef[In, Out]{}) {
+			return p.Name()
+		}
+	}
+	return ""
+}
+
+// BindAdmission binds synchronous adapter work to a registered protected
+// procedure. Each call checks the server identity, admission policy and limits
+// before running the callback. The callback may invoke the same procedure once
+// via rpc.Invoke with the supplied context without a second charge. Subsequent
+// invocations check admission again. Keep resource checks in the service.
+//
+// Do not retain the callback context or hold admission across a human review.
+// Bind once at startup and call separately for preparation and resumption.
+func BindAdmission[In, Out any](s *Server, proc Unary[In, Out]) (func(context.Context, func(context.Context) error) error, error) {
+	name := unaryName(proc)
+	if s == nil || name == "" || !s.Binding().Active() {
+		return nil, errors.New("wire: expected an active protected procedure")
+	}
+	p, ok := s.cfg.procedures[name]
+	if !ok || p.public || p.declaration != proc {
+		return nil, errors.New("wire: protected procedure does not match this server")
+	}
+	return func(ctx context.Context, run func(context.Context) error) error {
+		if ctx == nil || run == nil {
+			return errors.New("wire: admission requires a context and callback")
+		}
+		if rpc.IsSSR(ctx) {
+			if _, action := proc.(*rpc.ActionDef[In, Out]); action {
+				return identity.Deny("").Err()
+			}
+		}
+		ctx, req := s.track(ctx)
+		if req == nil {
+			return identity.Unavailable().Err()
+		}
+		defer s.release(req)
+		ctx, release, err := s.admit(ctx, p.op)
+		if err != nil {
+			return err
+		}
+		defer release()
+		auth, _ := ctx.Value(authenticationKey{}).(*authentication)
+		route := &routeAdmission{op: p.op, auth: auth}
+		defer route.used.Store(true)
+		return run(context.WithValue(ctx, admissionKey{}, route))
+	}, nil
 }
 
 // register stores declarations on the new config. Nothing mutable is shared
