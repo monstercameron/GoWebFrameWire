@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-draft.5
+
+- Added optional `fragment`, `htmx` and `htmlex` packages for Werks HTML responses.
+- Added representation negotiation, private cache defaults and progressive HTMLeX delivery.
+- Exercised one protected action from ordinary and enhanced forms. Added opt-in Chromium checks through a reverse proxy.
+
 ## 0.1.0-draft.4
 
 - Added a native HTTP server, graceful draining, Werks probes, bounded diagnostics and strict configuration.
