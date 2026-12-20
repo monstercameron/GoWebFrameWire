@@ -5,27 +5,33 @@
 
 **[Browse the API proposal](https://monstercameron.github.io/GoWebFrameWire/)** · [Read the signatures](docs/api.md) · [Discuss the design](https://github.com/monstercameron/GoWebFrameWire/issues) · [Contribute](CONTRIBUTING.md)
 
-GoWebFrameWire is a proposed Go server for [GoWebFrameWerks](https://github.com/monstercameron/GoWebFrameWerks) applications. Its first goal is to let a browser and a native Go client call the same service using the same Go types. The browser multiplexes calls through a WebSocket. The native client uses HTTP/2 gRPC.
+GoWebFrameWire is the server integration layer proposed for [GoWebFrameWerks](https://github.com/monstercameron/GoWebFrameWerks) on **Go 1.28**. The [v1.0 acceptance plan](docs/v1.md) starts with one feed, two instances and a shared Go contract. Browser calls use WebSockets over HTTP/2. A native gRPC client calls the same service.
 
 **Design review** · No server binary, installable library or published API yet. The [reference site](site/) is built with GoWebFrameWerks and [GoWebFrameWidgets](https://github.com/monstercameron/GoWebFrameWidgets). The signatures below are proposals.
 
 ## Adding Wire to a Werks app
 
 ```go
+a := app.New(mux, app.WithRPC(rpc.NewBinding(shared.RPC)))
+rpc.Handle(a, shared.LoadFeed, loadFeed)
 w, err := wire.New(
+	wire.WithRegistry(a),
 	wire.WithLogger(logger),
-	wire.WithPolicy(shared.LoadFeed, feedPolicy),
+	wire.WithAuthenticator(appAudience, authenticator),
+	wire.WithAdmission(shared.LoadFeed, mayReadFeed),
+	wire.WithLimits(shared.LoadFeed,
+		wire.WithRate(wire.PerSubject, rateLimiter),
+		wire.WithConcurrency(concurrencyLimiter),
+		wire.WithTimeout(2*time.Second)),
 )
 if err != nil {
 	return err
 }
 
-rpc.WithMiddleware(a, w.RPCMiddleware())
-rpc.Handle(a, shared.LoadFeed, loadFeed)
-return app.ListenAndServeContext(ctx, addr, w.Handler(a.Handler()))
+return app.ListenAndServeContext(ctx, addr, w.Wrap(a.Handler()))
 ```
 
-The app keeps its existing procedure and typed handler. Wire applies the policy to that procedure, including calls made during server rendering.
+This sketch uses a configured router `mux`, a fixed application audience `appAudience`, a one-query registry, an app authenticator, a method check and Werks limiters. Register all handlers first. The proposed `rpc.NewBinding` isolates handlers per server. `WithRegistry` installs admission and freezes only that server’s snapshot. Middleware admits the procedure. The typed service still [checks each resource](ideas.md#one-policy-across-transports), including during SSR. Production also needs [coordinated draining](docs/api.md#server-lifecycle).
 
 Wire targets Go 1.28, currently in preview. **Use the Go standard library directly wherever possible.** Reuse Werks' existing contracts, add small helpers for gaps and keep provider-specific code behind narrow interfaces. The goal is to minimize the API Wire has to support.
 
@@ -33,9 +39,14 @@ Wire targets Go 1.28, currently in preview. **Use the Go standard library direct
 
 ## Design notes
 
+- [Web app profiles](docs/v1.md#web-app-profiles) cover public sites, JSON APIs, SaaS, uploads, payments, webhooks and live sessions.
 - [Contributor guide](AGENTS.md) describes Wire's engineering rules and verification steps.
 - [The same feed with and without Wire](ideas.md#the-same-feed-with-and-without-wire) shows the proposed Go API.
 - [Programmable middleware](ideas.md#programmable-middleware-flows) shows how to compose handlers at app, group and route scope.
+- [Production MCP and server rendering](docs/mcp-ssr.md) cover a page load, an agent read and a user-approved post.
+- [HTML fragments](docs/html-fragments.md) cover plain forms, htmx and HTMLeX.
+- [Shared state and replay](docs/v1.md#shared-state-and-replay) define cross-instance quotas, durable work and invalidation.
+- [Agent workflows](docs/agent-workflows.md) pair a reviewable assistant draft with a regression test for late responses.
 - [Transport plan](PROTOCOLS.md) covers the WebSocket tunnel, HTTP/2, HTTP/3 and WebRTC.
 - [Werks compatibility](ideas.md#make-werks-compatibility-the-standard) maps existing framework APIs to interchangeable providers.
 - [Request policies](ideas.md#policies-retries-and-error-handling) cover admission, retries, circuit breakers and HTTP and gRPC errors.
@@ -49,54 +60,17 @@ Wire targets Go 1.28, currently in preview. **Use the Go standard library direct
 
 | Project | Responsibility |
 | --- | --- |
-| GoWebFrameWerks | Renders pages, serves Wasm assets, handles RPC and runs application logic. |
-| GoWebFrameWidgets | Provides styled controls, layouts, charts and themes. |
-| GoWebFrameWire | Routes HTTP, WebSockets and gRPC, bridges browser tunnels to HTTP/2 services, and limits traffic per app. |
+| Werks | Owns the bridge, retries, rate limits, probes, database helpers and `fw`. Shared method descriptors and dependency-aware readiness are proposed extensions. |
+| Wire | Runs in the application process. Connects verified identity and typed resource authorization to Werks handlers, render policies, optional MCP tools and providers. |
+| Wire gateway | A separate package under `wire/gateway` routes hosts and forwards traffic. An opaque socket cannot carry gateway-enforced procedure policies. |
+| Widgets | Renders the feed and the protected operations dashboard. |
 
-Werks already provides an HTTP server, health endpoints, graceful shutdown and a gRPC tunnel implementation. Its [deployment guide](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.9.0/docs/17-deployment-guide.md) recommends limiting concurrent renders at the reverse proxy. Wire can use the same library packages as a Werks application.
+## What proves v1.0
 
-## First milestone — one Go contract, two transports
+The proposed `fw new --template=feed` generates a working stack. Run it on two instances with PostgreSQL migrations, sign-in, per-call permissions, a durable background job and live updates on both instances. Verify the browser negotiated HTTP/2 Extended CONNECT and a native gRPC client reaches the same service. Stream the authorized feed into the browser. Review and undo an assistant draft locally. Let a scoped agent read the feed and post the approved content. Verify a denied operation stays denied and a retried post commits once. Trace the calls and roll both servers while an already-loaded Wasm client keeps working.
 
-Use one shared Go package to run a live feed through a Wasm WebSocket client and a native HTTP/2 gRPC client. Prove that cancelling one subscription leaves another active on the same socket. Then test concurrent bidirectional calls against an independent gRPC service.
-
-## Hosting milestone — two apps, one listener
-
-Run the Werks counter and full-stack RPC examples as separate processes. Start Wire on the same machine. Both apps should work through one port, including streamed responses. If one app stops, the other should keep serving requests.
-
-Proposed configuration for the local demo
-
-```json
-{
-  "listen": "127.0.0.1:8080",
-  "apps": [
-    { "host": "counter.localhost", "upstream": "http://127.0.0.1:9001", "maxInFlight": 16 },
-    { "host": "posts.localhost", "upstream": "http://127.0.0.1:9002", "maxInFlight": 16 }
-  ]
-}
-```
-
-The limits are examples for ordinary HTTP requests. Give long-lived sockets, active RPC streams and buffered bytes separate budgets so that subscriptions cannot exhaust the capacity reserved for page loads.
-
-### Build order
-
-1. **Validate configuration.** Use the standard library and the Werks transport package. Propose `wire check` and `wire serve`. Reject duplicate hosts, invalid limits and non-loopback targets for the local demo.
-2. **Route requests.** Use `net/http/httputil.ReverseProxy` with a fixed host map. Preserve the original host, path, query, cookies, security headers and streaming behavior. Rebuild forwarding headers from trusted connection details. Return 404 for unknown hosts.
-3. **Isolate failures.** Refuse excess requests with 503 and release capacity on cancellation. Support an optional readiness path per app. When absent, rely on connection failures and return 502 if the upstream cannot be reached.
-4. **Make failures visible.** Log app name, status, duration and failure reason. Omit credentials, cookies, query strings and request bodies. Drain active requests on shutdown with a deadline.
-
-### Acceptance tests
-
-- Open each hostname and verify that it serves the correct page and Wasm assets. Check that the counter responds to clicks.
-- Submit a post and verify that a second client receives the live update before the stream closes.
-- Saturate one app, confirm a 503 there and verify the other app still responds. Disconnect a client and check that capacity returns.
-- Stop and restart one upstream. Verify that Wire recovers without a restart and never sends the failed request to the other app.
+Start with the [Werks prerequisites and owners](docs/v1.md#a-fix-werks-first). The [release rehearsal](docs/v1.md#release-rehearsal) defines the finish line. HTTP/3, gRPC-Web and WebRTC follow v1.
 
 ## Documentation and support
 
 Run `go run -C site -tags production .` from the repo root to render [docs/api.md](docs/api.md) as static HTML. Open `site/dist/index.html`. Only the reference site needs a Go module at this stage. See [contributing](CONTRIBUTING.md), [support](SUPPORT.md), [security](SECURITY.md), [changelog](CHANGELOG.md) and the [MIT license](LICENSE).
-
-## Decisions before a public release
-
-- Should Wire terminate HTTPS itself or run behind an existing TLS proxy? Keep the first demo on loopback until this is settled.
-- Should Wire eventually start and restart app binaries? For the first milestone, the developer starts both apps separately.
-- Would a Widgets dashboard help operators inspect traffic and readiness? Start with logs and add a dashboard once the operational questions are clear.

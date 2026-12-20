@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-draft.2
+
+- Mapped [Werks prerequisites](docs/v1.md#a-fix-werks-first) to owners and tests. Split method admission from resource checks and made deadlines, fleet quotas, replay and live revocation explicit.
+- Defined [ingress routing](PROTOCOLS.md#reference-deployment), build retirement, trace propagation and compression. Added [HTML fragment profiles](docs/html-fragments.md) for htmx and HTMLeX.
+- Added [application profiles](docs/v1.md#web-app-profiles), explicit public admission, registry validation and transactional approvals.
+- Prioritized [agent workflows](docs/agent-workflows.md) around streaming draft review, safe undo and reproducible failures.
+- Proposed [opt-in MCP tools and guarded server rendering](docs/mcp-ssr.md) with shared procedure authorization and cross-instance approval tests.
+- Separated the app and gateway proposals, assigned shared capabilities to Werks, and documented the two-instance [v1.0 release rehearsal](docs/v1.md).
+
+## 0.1.0-draft.1
 
 - Published the initial GoWebFrameWire API proposal, protocol notes and Pages reference.
 - Added a standalone documentation build using GoWebFrameWerks and GoWebFrameWidgets.

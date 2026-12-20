@@ -4,19 +4,28 @@ Design draft. These are proposed Go declarations for discussion. No Wire package
 
 ## Server lifecycle
 
-Package wire. Compose a Werks application with an ordinary HTTP handler. Validate options before accepting traffic. The host retains ownership of listeners, database pools and loggers it provides.
+Package wire. The in-app server wraps a Werks application. It has no upstream routing options. Validate options before accepting traffic. The host retains ownership of listeners, database pools and loggers it provides.
 
 ```go
-type Server struct { /* private fields */
+type Server struct {
+	// private fields
 }
 type Option func(*config) error
 
 func New(opts ...Option) (*Server, error)
-func (s *Server) Handler(next http.Handler) http.Handler
+func (s *Server) Wrap(next http.Handler) http.Handler
+func WithDrainDelay(d time.Duration) Option
+func (s *Server) BeginDrain(ctx context.Context) error
 func (s *Server) Shutdown(ctx context.Context) error
 ```
 
-Shutdown marks the server unready, stops new streams and drains owned work until the deadline. It is safe to repeat. The host shuts down its own HTTP listener.
+BeginDrain marks readiness false immediately. Keep serving normally while the ingress withdraws this instance. Wait for the configured propagation delay within the shutdown budget, then stop new requests and OPEN calls. Zero delay suits a single process. Shutdown ensures this phase has completed, waits for admitted work and cancels stragglers. Concurrent and repeated calls share one drain. The host owns the listener.
+
+Proposed in Werks app. ListenAndServeContext currently only drains HTTP. Call w.BeginDrain before HTTP shutdown, then join w.Shutdown with HTTP shutdown. Use one fresh deadline independent of the cancelled serving context. Even if withdrawal times out, stop admission and close owned sockets.
+
+```go
+func WithDrain(begin, drain func(context.Context) error) ServerOption
+```
 
 ## Middleware
 
@@ -25,68 +34,158 @@ Package wire. Compose handlers once at startup. The first wrapper enters first a
 ```go
 func Chain(next http.Handler, middleware ...func(http.Handler) http.Handler) http.Handler
 
-func (s *Server) RPCMiddleware() rpc.Middleware
-func (s *Server) GRPCInterceptor() grpcws.Interceptor
+func WithTunnel(server *grpcws.Server) Option
+func (s *Server) Protect(op identity.Operation, next http.Handler) (http.Handler, error)
+func (s *Server) Authenticate(ctx context.Context, credential identity.Credential, audience string) (context.Context, error)
+func (s *Server) Delegate(ctx context.Context, grantID string) (context.Context, error)
 ```
 
-Register RPCMiddleware through rpc.WithMiddleware for HTTP and in-process server rendering. Register GRPCInterceptor through grpcws.Server.Use on a typed Werks server. An opaque proxy still needs authorization at the terminating service.
+Build a fresh binding per server from shared declarations before registering handlers. WithRegistry makes New validate and freeze a private dispatch snapshot including admission middleware. WithTunnel does the same for the instance’s typed tunnel. Reject missing handlers, foreign bindings, duplicate policy owners and undeclared operations. Validate all options before activation. A failed build leaves the binding editable and installs no middleware. A successful build rejects late mutations to that binding. No server writes to the shared contract.
+
+These proposed Werks hooks must route HTTP, forms, SSE, SSR, batch and Invoke through the same snapshot. Refuse to serve an unactivated binding. Two servers built in parallel from one contract must retain different handlers and policies.
+
+Wrap preserves the identity result for downstream decisions. Public endpoints can serve anonymous content during credential failures. Protect resolves a predeclared check or returns a setup error. It gates a plain route before body reads, applies http.CrossOriginProtection for unsafe cookie requests and rejects unsafe cookie-authenticated requests with neither Origin nor Sec-Fetch-Site. Applications may add a CSRF token check after bounded form parsing. Never double-charge admission when an authorized route dispatches the same operation. Only a server-issued, invocation-local decision for the same principal and operation can be reused. A protected operation with no verified identity must fail even when called through an unexpected entry point. Werks Call metadata identifies a method. Resource authorization belongs in the typed service.
+
+SSE currently commits headers before middleware and runs the chain once per subscription. Require a Werks admission hook before commitment and a delivery gate for queued SSE and gRPC messages. Reauthorize changes of resource in the handler. Resource denial cancels one call. Credential expiry, rotation or session revocation discards all queued messages for that session and closes its sockets. Require a fresh handshake.
+
+## Local dispatch
+
+Proposed in Werks rpc for server builds. Invoke a registered query or action in process through the same middleware as HTTP RPC. Preserve the verified context and cancellation. Reject a foreign registry, an unbound procedure or an action during rendering. Keep the existing SSR dispatch path.
+
+```go
+type Descriptor interface {
+	Name() string
+	Kind() ProcedureKind
+	descriptor()
+}
+
+type Unary[In, Out any] interface {
+	Descriptor
+	Procedure[In, Out]
+	Call(context.Context, In) (Out, error)
+}
+
+func NewBinding(contract *Registry) *Registry
+func (r *Registry) Descriptor(name string) (Descriptor, bool)
+func Invoke[In, Out any](ctx context.Context, reg Registrar, proc Unary[In, Out], in In) (Out, error)
+```
+
+NewBinding copies declarations into a server-local registration table. Accept descriptors from the exact source contract and bind handlers by descriptor identity without mutating the source metadata. Attach this binding with app.WithRPC. Keep per-server middleware, form actions and handler closures isolated. Resolve a registered form action using Registry.Descriptor.
+
+The proposed portable Descriptor covers QueryDef, ActionDef, StreamDef and UploadDef through a private Werks marker. Preserve the existing sealed Procedure interface. Expose the action created by HandleForm from the registry so the same descriptor covers form and JSON requests. Run method admission for forms and uploads before parsing or spooling input. Keep CSRF and byte limits independent. Unary uses Call to check both Go types at compile time. Invoke dispatches through the registry without calling the client transport.
+
+Package wire. Associate an existing Werks procedure with its typed unary method at startup. Use that binding for access checks across RPC, SSR, gRPC and opted-in tools. Reject conflicting bindings.
+
+```go
+func WithRegistry(reg rpc.Registrar) Option
+func WithMethod[In, Out any](proc rpc.Unary[In, Out], method *grpcws.Method[In, Out]) Option
+func WithStreamMethod[In, Out any](proc *rpc.StreamDef[In, Out], method *grpcws.Method[In, Out]) Option
+```
+
+## Shared methods
+
+Proposed in Werks rpc/grpcws. Declare a full method name, streaming mode and request and response codecs once in the portable application package. Wasm, native gRPC, server registration and policy adapters consume the same typed descriptor.
+
+```go
+type Mode uint8
+
+const (
+	UnaryMode Mode = iota
+	ServerStreamMode
+	ClientStreamMode
+	BidiMode
+)
+
+type Method[In, Out any] struct {
+	// immutable method and codec metadata
+}
+
+func NewMethod[In, Out any](name string, mode Mode, in Codec[In], out Codec[Out]) (*Method[In, Out], error)
+func (m *Method[In, Out]) Name() string
+func (m *Method[In, Out]) Mode() Mode
+```
+
+Native protobuf interoperability requires compatible payloads and method paths. The descriptor binds codecs to application types. It cannot make an arbitrary encoding compatible with a protobuf service.
 
 ## WebSocket tunnel
 
-Package wire. A browser opens one secure WebSocket using grpc-ws.v1. Each logical stream becomes one HTTP/2 request to a configured gRPC service. A native gRPC client can use the same service directly.
+Proposed in Werks rpc/grpcws. Prefer HTTP/2 Extended CONNECT on Go 1.28 with HTTP/1.1 Upgrade as fallback. Select a mutually supported subprotocol. A browser chooses its handshake, so verify the negotiated protocol in a real connection.
 
 ```go
-type TunnelConfig struct {
-	Upstream      *url.URL
-	Origins       []string
-	MaxStreams    int
-	MaxQueueBytes int64
+type Target struct {
+	// validated upstream and method binding
 }
 
-func (s *Server) Tunnel(cfg TunnelConfig) (http.Handler, error)
+func Route[In, Out any](m *Method[In, Out], upstream *url.URL) (Target, error)
+func WithTargets(targets ...Target) ServerOption
+func WithStreamInterceptor(interceptor Interceptor) ServerOption
+func WithQueueBudgets(socketBytes, appBytes int64) ServerOption
 ```
 
-Mount the returned handler on a dedicated path with http.ServeMux. Reuse Werks framing and the HTTP/2 bridge. Validate browser origins, authorize each method and bound queued bytes across the connection. Cancelling one call leaves other calls active.
-
-Unary, server streaming, client streaming and bidirectional streaming are interoperability targets. Preserve gRPC status and trailers. HTTP 200 alone cannot confirm success.
+For a configured Wire bridge require a complete route table and installed OPEN interceptor before mounting. Reject wildcard fallback. Extend the existing bridge. Authorize each OPEN before dialing. Forward only allowlisted metadata and registered methods. Native clients reach the same HTTP/2 service directly via ingress. The service verifies both paths and checks decoded resources. Enforce budgets across streams, drain both handshake types and reject a missing final status.
 
 ## Host routing
 
-Package wire. Serve multiple Werks apps behind one listener. Configure the upstream by hostname at startup. Reject duplicate routes and keep unknown hosts isolated.
+Package gateway. Host routing is a separate process with its own configuration and option type. Build it through the proposed fw serve gateway mode. A gateway forwarding an opaque socket can enforce connection limits only.
 
 ```go
-type Upstream struct {
-	Target      *url.URL
-	ReadyPath   string
-	MaxInFlight int
+type Gateway struct {
+	// private fields
 }
 
+type Option func(*config) error
+
+type Upstream struct {
+	Target    *url.URL
+	ReadyPath string
+}
+
+func New(opts ...Option) (*Gateway, error)
 func WithUpstream(host string, upstream Upstream) Option
 func WithTrustedProxies(prefixes ...netip.Prefix) Option
+func (g *Gateway) Handler() http.Handler
+func (g *Gateway) Shutdown(ctx context.Context) error
 ```
 
-MaxInFlight applies to ordinary requests. Reserve separate budgets for streams and sockets. Trust forwarding data only from configured peers. Reuse the standard library's reverse proxy and preserve Werks build and asset headers.
+Reject in-process middleware options on gateway routes. Use a TLS ingress verified for Extended CONNECT on each hop. The gateway returns 503 for a host without healthy targets. Remain ready while another host is routable unless draining. Report per-host limits and pressure only to authorized operators.
+
+Proposed in Werks app. Install ResolvePeer outside logging, Wrap, ServeMux and the Werks handler. Give each process its own trust configuration. Resolve client address, external host and scheme once for logs, origin checks and rate limits. Ignore untrusted forwarding headers.
+
+```go
+func ResolvePeer(prefixes ...netip.Prefix) func(http.Handler) http.Handler
+```
 
 ## Request policies
 
-Package wire. Attach policy to a shared Werks procedure. Queries, actions and streams already expose Name. Keep the typed handler and shared input and output definitions unchanged.
+Package wire. Require WithRegistry for procedure configuration. Verify descriptor ownership, kind and binding at startup. Bind each unary method to a query or action and each server stream to its matching StreamDef. Use WithMethodLimits and WithMethodOperation for gRPC-only methods such as bidirectional calls. Reject duplicate bindings and conflicting registrations.
 
 ```go
-type Procedure interface {
-	Name() string
+type LimitOption func(*limits) error
+
+type Scope uint8
+
+const (
+	PerClient Scope = iota + 1
+	PerTenant
+	PerSubject
+	PerAgent
+)
+
+type Quota interface {
+	Allow(ctx context.Context, key string) (allowed bool, retryAfter time.Duration, err error)
 }
 
-type Policy struct {
-	Timeout     time.Duration
-	MaxInFlight int
-	MaxAttempts int
-	ReplaySafe  bool
-}
-
-func WithPolicy(proc Procedure, policy Policy) Option
+func WithLimits(proc rpc.Descriptor, opts ...LimitOption) Option
+func WithMethodLimits[In, Out any](method *grpcws.Method[In, Out], opts ...LimitOption) Option
+func WithRate(scope Scope, limiter *rpc.RateLimiter) LimitOption
+func WithQuota(scope Scope, provider Quota) LimitOption
+func WithConcurrency(limiter *rpc.ConcurrencyLimiter) LimitOption
+func WithTimeout(d time.Duration) LimitOption
 ```
 
-Zero attempts selects one total attempt. Require explicit replay safety for retries, honor Retry-After and keep all attempts within one deadline. Assign retry ownership to just one layer. A lost mutation response does not establish whether the write committed.
+WithRate calls Werks Allow with a local key. WithQuota uses a shared atomic provider for fleet limits. All keys include app and operation. PerClient uses the verified peer address for anonymous operations, including login. PerTenant adds the verified tenant. PerSubject extends PerTenant with issuer and subject. PerAgent also adds the verified client ID. Fail closed if a required dimension or provider is missing. Charge once at the service. Reject duplicate rate rules for one scope.
+
+WithConcurrency reserves local capacity through handler completion. WithTimeout bounds unary work or stream admission including queue time. A shorter parent deadline always wins. Keep stream lifetime separate. Require a finite unary timeout for protected calls. Configure retries only in the initiating client.
 
 ## Identity and access
 
@@ -95,81 +194,293 @@ Package identity. Authenticate once at the request boundary. Authorize each oper
 ```go
 type Principal struct {
 	Subject   string
+	ClientID  string
 	Tenant    string
 	Issuer    string
 	Scopes    []string
+	Audience  string
+	GrantID   string
+	Revision  uint64
+	Delegated bool
 	ExpiresAt time.Time
 }
 
-type Resource struct {
+type Resource[T any] struct {
 	Tenant string
-	Kind   string
-	ID     string
+	Value  T
 }
 
-type Decision struct {
-	Allowed bool
-	Reason  string
+type Outcome struct {
+	// private state, zero value fails closed
 }
+
+func Allow() Outcome
+func Deny(code fwerr.Code) Outcome
+func Unavailable() Outcome
+func Unauthenticated() Outcome
+
+type Credential struct {
+	// short-lived credential headers
+}
+
+func NewCredential(header http.Header) (Credential, error)
+func (c Credential) Header() http.Header
 
 type Authenticator interface {
-	Authenticate(ctx context.Context, credential Credential) (Principal, error)
+	Authenticate(ctx context.Context, credential Credential, audience string) (Principal, Outcome)
 }
 
-type Authorizer interface {
-	Authorize(ctx context.Context, p Principal, action string, resource Resource) (Decision, error)
+type Operation struct {
+	// comparable server-owned identity
+}
+
+func ForProcedure(proc rpc.Descriptor) Operation
+func NewOperation(name string) (Operation, error)
+
+type Authorizer[T any] interface {
+	Authorize(ctx context.Context, p Principal, op Operation, resource Resource[T]) Outcome
 }
 
 func From(ctx context.Context) (Principal, bool)
+func Require[T any](ctx context.Context, op Operation, resource Resource[T], authorizer Authorizer[T]) error
 ```
 
-Package wire. Inject providers at construction. Only an explicit allow decision with no error permits a protected operation. Store raw credential material in a short-lived opaque Credential.
+Expected audiences come from trusted startup configuration. Wrap, tunnel handshakes and first-party service calls use their configured application audience. Workers supply the receiving service’s configured audience. MCP authenticates independently with its canonical resource URL and accepts only bearer credentials. Never derive an audience from request headers, host, path, token claims or tool input. Reject empty configuration, and return 401 on audience mismatch before admission. Providers verify the token includes the exact required audience and set Principal.Audience to that verified value. Wire verifies that the returned audience equals the configured value even on provider allow. Require single-audience MCP tokens and reject an application token that also grants the MCP audience. Cookies are valid only for the app.
+
+NewCredential copies only Cookie and Authorization. Reject duplicate or ambiguous configured credentials before use. Header returns a defensive copy. A cookie adapter can build a request with those headers and the caller context for CookieCodec.VerifyRequest. A worker calls Server.Authenticate with its own short-lived service credential and configured audience. It returns a verified context only on allow. Jobs never deserialize a principal from a payload.
+
+GrantID identifies the session or grant. Revision tracks membership and permission changes. Delegate requires a live verified user, resolves a server-managed grant through the configured Delegator and narrows rights and expiry. Verify the same issuer, subject and tenant, require a verified client and set Delegated on the returned child context. Never let nested calls clear delegation. A first-party client ID alone does not imply delegation. MCP and in-app assistant dispatch must require delegated contexts.
+
+Derive one stable operation per registered procedure. Its gRPC binding inherits it. Declare a standalone operation once for a route, job or gRPC-only method. Use that same value wherever the service is called. Never select it from caller text. Reject zero operations, collisions and mismatched adapter bindings.
+
+Require checks the verified principal and tenant before calling the resource policy. One Authorizer[Post] can compare read, edit and delete operations across transports. Plain HTTP handlers and workers need no gRPC imports. A worker must establish its own verified service identity or revalidate an explicit delegation. Only explicit allow returns nil. Map missing or invalid credentials to 401, denial to 403 and unavailable or zero outcome to 503. The typed handler resolves the resource from authoritative state and returns any error before disclosing a result or committing a write.
+
+Package wire. Inject authentication and method admission at construction. Store raw credentials in a short-lived opaque Credential. An absent admission rule denies protected access.
 
 ```go
-func WithAuthenticator(provider identity.Authenticator) Option
-func WithAuthorizer(provider identity.Authorizer) Option
+type Admission func(context.Context, identity.Principal) identity.Outcome
+
+type Delegator interface {
+	Delegate(ctx context.Context, user identity.Principal, grantID string) (identity.Principal, identity.Outcome)
+}
+
+func WithAuthenticator(appAudience string, provider identity.Authenticator) Option
+func WithDelegator(provider Delegator) Option
+func WithOperation(op identity.Operation, check Admission) Option
+func WithPublic(proc rpc.Descriptor) Option
+func WithAdmission(proc rpc.Descriptor, check Admission) Option
+func WithMethodOperation[In, Out any](method *grpcws.Method[In, Out], op identity.Operation) Option
 ```
+
+WithAdmission registers the sole check for ForProcedure(proc). Protect reuses it. WithOperation defines a standalone check and WithMethodOperation binds a gRPC-only method to one. Reject duplicate or missing checks before serving.
+
+WithPublic permits anonymous use. From returns a principal only when verified. Public routes may personalize for that principal with private, no-store responses. Without verified identity serve only public data. Reject Werks PublicCacheable on protected or personalized operations. For explicit PublicCacheable queries remove identity and require identical output for every caller. Invalid credentials cannot downgrade a protected call to public access. A public action still enforces origin and CSRF controls where applicable.
+
+For delegated calls, Subject identifies the user and ClientID identifies the verified OAuth client. Resolve both through the credential provider. Client metadata cannot establish either identity.
 
 ## Tokens
 
-Package identity. A service that verifies access tokens can operate without issuing them. Keep signing material and refresh credentials outside shared client state. Grant, Requirements and TokenSet are provider-neutral contracts still under review.
+Optional identity provider sketches beyond the v1 contract. Only Authenticator is required for v1 credential verification. A service that verifies access tokens can operate without issuing them. Keep signing material and refresh credentials outside shared client state. Grant, Requirements and TokenSet are provider-neutral contracts still under review.
 
 ```go
 type Verifier interface {
-	Verify(ctx context.Context, token string, req Requirements) (Principal, error)
+	Verify(ctx context.Context, token string, req Requirements) (Principal, Outcome)
 }
 
 type Issuer interface {
-	Issue(ctx context.Context, grant Grant) (TokenSet, error)
+	Issue(ctx context.Context, grant Grant) (TokenSet, Outcome)
 }
 
 type Refresher interface {
-	Rotate(ctx context.Context, refreshToken string) (TokenSet, error)
+	Rotate(ctx context.Context, refreshToken string) (TokenSet, Outcome)
 }
 
 type Revoker interface {
-	Revoke(ctx context.Context, grantID string) error
+	Revoke(ctx context.Context, grantID string) Outcome
 }
 ```
 
-Require atomic refresh rotation and document the maximum revocation delay for open streams. Keep authentication failures separate from permission denials and unavailable providers.
+Ignore returned values unless the outcome explicitly allows use. Rotate atomically. A rejected refresh is an authentication failure and an unavailable verifier is a service failure. Enforce credential expiry and the configured revocation window on open streams.
+
+## Production MCP
+
+Optional module wire/mcp. Mount the official Go SDK handler for stateless Streamable HTTP. Advertise protected resource metadata and validate the exact configured resource audience. Reject invalid supplied Origins with 403. Require verified user and client, apply PerAgent quotas and keep the developer MCP server in fw.
+
+```go
+type Server struct {
+	// private registry and SDK adapter
+}
+
+type Option func(*config) error
+
+func New(s *wire.Server, reg rpc.Registrar, resource *url.URL, opts ...Option) (*Server, error)
+func (s *Server) Handler() http.Handler
+
+func WithApprovalPage(page *url.URL) Option
+
+func WithQueryTool[Args, In, Out, Result any](
+	proc *rpc.QueryDef[In, Out],
+	name, scope string,
+	input func(context.Context, Args) (In, error),
+	output func(context.Context, Out) (Result, error),
+) Option
+
+func WithActionTool[Args, In, Out, Result any](
+	action *commit.Action[In, Out],
+	name, scope string,
+	input func(context.Context, Args) (In, error),
+	output func(context.Context, Out) (Result, error),
+) Option
+```
+
+Start with no tools. Derive schemas from Args and Result. These can be the shared Go types when safe. The callbacks restrict model-visible fields while the registered handler keeps its original In and Out. Verify the declared scope in addition to normal procedure policy. Dispatch through rpc.Invoke.
+
+Mount MCP outside app cookie authentication. Reject the application audience as an MCP resource at startup. Never reuse an ambient app principal or pass an MCP token to an ordinary RPC endpoint. Only the registered adapter may invoke an opted-in procedure under the verified delegated context. Require a fixed trusted HTTPS approval page for mutating tools. Only a transaction-bound action registered in the same server can become a mutating tool. Refuse absent approval and replay providers at startup. The adapter carries a verified, invocation-bound approval reference in server context. Missing or invalid proof on a delegated call fails before the business callback. The tool cannot supply a browser execution mode. No automatic stream conversion.
+
+## Assistant drafts
+
+Example application package shared. The browser and server import these types directly. The model may suggest only editable fields. The server assigns run identity and sequence numbers. The client associates each subscription with its starting revision and ignores all callbacks from superseded subscriptions. Keep the complete suggestion separate from live form values.
+
+```go
+type PostDraft struct {
+	Body string
+}
+
+type DraftRequest struct {
+	OperationID  string
+	BaseRevision uint64
+	Draft        PostDraft
+}
+
+type DraftEvent struct {
+	RunID     string
+	Sequence  uint64
+	Delta     string
+	Candidate *PostDraft
+}
+```
+
+Example application package assistant. The server owns this provider interface. The host binds it to a Werks stream and supplies a fake for deterministic tests. No model dependency enters the shared package or Wire core.
+
+```go
+type Drafter interface {
+	Suggest(ctx context.Context, draft shared.PostDraft, emit func(string) error) (shared.PostDraft, error)
+}
+```
+
+Emit bounded preview text synchronously. Stop on cancellation or a send error. Deliver one validated candidate as the final event on success. Keep it staged until clean completion. Each event carries either a nonempty delta or a candidate. Stream errors, cancellation and premature EOF leave no applicable candidate. Reconnect must never silently start a second run.
+
+Review changes against the base revision in the typed form. Group accepted local edits in rx.CommandHistory. Publishing requires a separate authorized action. Reverting a committed edit requires an explicit compensating procedure and a current revision check.
+
+## Server rendering
+
+Proposed in Werks app. Wire supplies a policy by resolved route pattern. Apply it after guards and before loaders for buffered and streaming renders. Use a dedicated Werks limiter. Its existing configuration bounds queue size and wait time.
+
+```go
+type RenderPolicy struct {
+	Limiter       *rpc.ConcurrencyLimiter
+	Timeout       time.Duration
+	ShellFallback bool
+}
+
+func WithRenderPolicy(selectPolicy func(context.Context, string) RenderPolicy) HandlerOption
+```
+
+The zero policy preserves existing rendering. A positive timeout includes queueing, loaders and rendering within the parent deadline. A shell requires an eligible GET, successful access checks, no committed response and a live request. Preserve redirects, denials and required loader errors. Never retry a render.
+
+Wire derives app.WithCacheScope from verified identity and authorization revision. Keep personalized HTML private and out of shared caches. Project browser-safe values before hydration. Preserve flushing and cancellation through all middleware.
+
+## HTML fragments
+
+Proposed in Werks app. Render one server-owned region without a document wrapper, hydration markers, boot or persistence scripts. Preserve the supplied context, text escaping and CSS collection. Reject unsupported document-only content. Keep the existing Boost frame format unchanged.
+
+```go
+func RenderFragment(ctx context.Context, node h.Node, sink *css.Sink) (string, error)
+```
+
+The two optional Wire packages below use the same registered queries, actions and Widgets nodes as full pages. Validate enhanced paths and target IDs before writing. Keep generated selectors and response headers under application control. Use one browser runtime per region.
+
+## htmx
+
+Package wire/htmx. Use standard HTTP handlers and the original htmx browser library. Treat HX headers as representation hints. A history restore on a navigable route takes precedence over a partial response.
+
+```go
+type Swap uint8
+
+const (
+	InnerHTML Swap = iota + 1
+	OuterHTML
+	BeforeEnd
+	AfterBegin
+	BeforeBegin
+	AfterEnd
+	Delete
+	None
+)
+
+func IsRequest(r *http.Request) bool
+func IsHistoryRestore(r *http.Request) bool
+func Action(method, path string) (h.Item, error)
+func Target(id string, swap Swap) ([]h.Item, error)
+func OutOfBand(swap Swap) (h.Item, error)
+func Retarget(header http.Header, id string, swap Swap) error
+func Trigger(header http.Header, event string) error
+func Redirect(header http.Header, path string) error
+func Write(ctx context.Context, w http.ResponseWriter, status int, node h.Node) error
+```
+
+Write sends HTML without an envelope. Compose the main row and out-of-band counter with h.Fragment. The example uses a configured 422 swap rule to target the error region. Return 204 without a body for no swap. Merge Vary on both the page and partial responses.
+
+## HTMLeX
+
+Package wire/htmlex. Use a dedicated fragment route with the original HTMLeX browser runtime. Action emits a validated verb attribute. New accepts a stable target ID and builds the target expression from a checked strategy. A zero Fragment is invalid.
+
+```go
+type Strategy uint8
+
+const (
+	InnerHTML Strategy = iota + 1
+	OuterHTML
+	Append
+	Prepend
+	Before
+	After
+	Remove
+)
+
+type Fragment struct {
+	// validated target, strategy, optional status and node
+}
+
+func Action(method, path string) (h.Item, error)
+func New(id string, strategy Strategy, node h.Node) (Fragment, error)
+func (f Fragment) WithStatus(status int) (Fragment, error)
+func Emit(header http.Header, signal string, delay time.Duration) error
+func Write(ctx context.Context, w http.ResponseWriter, fragments ...Fragment) error
+func Stream(ctx context.Context, w http.ResponseWriter, next func(context.Context) (Fragment, error)) error
+```
+
+Write validates all fragments before committing. A field error uses HTTP 200 with fragment status 422. Authentication, access and server errors keep their HTTP status. Emit is reserved for successful responses. Stream flushes a complete fragment at a time until io.EOF, cancellation or failure. Previously flushed updates cannot be rolled back.
 
 ## Persistent records
 
-Package store. A collection is scoped to one application and tenant. Its typed backend owns storage details and atomic revision checks. Revision is an opaque value that changes on every committed write.
+Package store. Use a small typed reader for the feed and Werks db.Queryer for SQL execution. A concrete application repository binds either a connection pool or a transaction. Keep writes in the same transaction as the outbox record and scheduled work.
 
 ```go
-type Revision string
+type Cursor string
 
-type Collection[T any] interface {
-	Read(ctx context.Context, key string) (T, Revision, error)
-	Create(ctx context.Context, key string, value T) (Revision, error)
-	Replace(ctx context.Context, key string, rev Revision, value T) (Revision, error)
-	Delete(ctx context.Context, key string, rev Revision) error
+type Page[T any] struct {
+	Items []T
+	Next  Cursor
+}
+
+type Reader[T any] interface {
+	Read(ctx context.Context, key string) (T, error)
+	List(ctx context.Context, after Cursor, limit int) (Page[T], error)
 }
 ```
 
-Use these four methods directly on a scoped collection. MySQL, PostgreSQL and SQLite adapters can share database/sql and Werks db.Queryer. Drivers, placeholder syntax and locking behavior stay with each provider. Existing applications can continue to use SQL directly.
+Use Werks db.InTx for transactions. Require stable ordering and bounded pages. Verify each opaque cursor against the current tenant, principal scope, query, order and expiry. Reapply tenant restrictions in SQL. MySQL, PostgreSQL and SQLite adapters own dialect-specific writes and locking. The proposed fw migrate command applies reviewed migrations.
 
 ## Cache
 
@@ -177,21 +488,158 @@ Package cache. Share the application's Go type with the persistent store. A zero
 
 ```go
 type Backend[T any] interface {
-	Lookup(ctx context.Context, key string) (T, bool, error)
-	Put(ctx context.Context, key string, value T, ttl time.Duration) error
+	Lookup(ctx context.Context, key string) (T, bool, Revision, error)
+	Publish(ctx context.Context, key string, rev Revision, value T, ttl time.Duration) (bool, error)
 	Invalidate(ctx context.Context, key string) error
 }
 
+type Revision string
+
 type Cache[T any] struct {
-	Backend[T]
-	// private fields
+	// private backend and in-flight loads
 }
 
 func New[T any](backend Backend[T]) *Cache[T]
+func (c *Cache[T]) Lookup(ctx context.Context, key string) (T, bool, error)
+func (c *Cache[T]) Invalidate(ctx context.Context, key string) error
 func (c *Cache[T]) Load(ctx context.Context, key string, ttl time.Duration, fetch func(context.Context) (T, error)) (T, error)
 ```
 
-Use positive lifetimes. Scope keys before sharing work. A failed load must leave the cache empty. Providers that coalesce calls must isolate waiter cancellation and prevent late results from undoing an invalidation.
+Return a revision on every miss using a backend incarnation and one of a fixed number of shard epochs. Invalidate removes the key and advances its shard atomically. Publish compares the captured revision atomically. Scope shared loads by authorized key and revision. Keep Put private. Never cache a failed load or join a stale fill. Publish invalidations on a fixed set of outbox shards in the write transaction. Every instance follows all invalidation shards independently of user subscriptions. Bypass stale caches during recovery.
+
+## Events and jobs
+
+Package event. The feed saves ordered events in a transactional outbox. Each instance follows its own durable cursor for live updates and cache invalidation. Notifications are optional wake-ups. Commit order comes from the log.
+
+```go
+type Event[T any] struct {
+	ID       string
+	Sequence uint64
+	Value    T
+}
+
+type Topic[T any] interface {
+	Publish(ctx context.Context, tx *sql.Tx, stream string, value T) (Event[T], error)
+	Subscribe(ctx context.Context, stream string, after uint64, receive func(context.Context, Event[T]) error) error
+}
+```
+
+Publish appends to the caller’s SQL transaction. No event is visible before commit. Subscribe replays after the authorized stream cursor, advances only after callback success and reports a retention gap. Use a staged in-memory fixture for tests and PostgreSQL LISTEN/NOTIFY for wake-ups in production. Reconcile the outbox periodically and after reconnect. Do not place the only copy of a post in a notification.
+
+Package job. Enqueue inside the same SQL transaction as the post. A durable queue leases work to one worker at a time. A crash after the effect can cause another delivery, so workers deduplicate by scoped key.
+
+```go
+type Queue[T any] interface {
+	Enqueue(ctx context.Context, tx *sql.Tx, key string, runAt time.Time, value T) error
+	Run(ctx context.Context, handle func(context.Context, string, T) error) error
+}
+
+func Stop(err error) error
+```
+
+Stop wraps a terminal failure for reconciliation and disables automatic retries. Persist attempt count, lease generation and next due time. Reject stale acknowledgements. Bound retries with backoff and retain terminal failures for inspection. A recurring schedule gives each occurrence a distinct stable key.
+
+## Durable replay
+
+Proposed in Werks rpc, separate from the existing IdempotencyStore. Bind a replay store to the application write transaction. A claim either reserves a new operation or returns an identical committed result. Reject a digest mismatch. Roll back reservations with the transaction.
+
+```go
+type ReplayKey struct {
+	App, Tenant, Issuer, Subject, ClientID string
+	Method, OperationID                    string
+	Delegated                              bool
+}
+
+type ReplayResult struct {
+	Version    uint32
+	Code       string
+	Body       []byte
+	GrantID    string
+	ApprovalID string
+}
+
+type ReplayStore interface {
+	Claim(ctx context.Context, key ReplayKey, digest [32]byte, expiresAt time.Time) (prior ReplayResult, found bool, err error)
+	Complete(ctx context.Context, key ReplayKey, result ReplayResult) error
+}
+```
+
+Compute the digest from versioned canonical input. Serialize the approved response and public outcome only. Commit the claim, approval consumption, business changes, event, job and result together. Reauthorize before returning prior data. Do not hold transactions across user confirmation or remote calls.
+
+## Approved actions
+
+Optional package wire/commit. Register the application action through Bind before constructing the server. It installs the sole handler through Werks. Bind the replay store and approval consumer to the same transaction as the business callback.
+
+```go
+type Action[In, Out any] struct {
+	// sealed registration, registry identity and transaction dependencies
+}
+
+type Approval struct {
+	ID        string
+	Key       rpc.ReplayKey
+	GrantID   string
+	Revision  uint64
+	Digest    [32]byte
+	ExpiresAt time.Time
+}
+
+type Store interface {
+	Replay(tx *sql.Tx) rpc.ReplayStore
+	Prepare(ctx context.Context, approval Approval, input []byte) error
+	Pending(ctx context.Context, id string) (Approval, []byte, error)
+	Confirm(ctx context.Context, approval Approval) error
+	Cancel(ctx context.Context, approval Approval) error
+	Consume(ctx context.Context, tx *sql.Tx, approval Approval) error
+}
+
+func Bind[In, Out any](
+	reg rpc.Registrar, proc *rpc.ActionDef[In, Out], db *sql.DB, store Store,
+	operationID func(In) string, retention time.Duration,
+	canonical func(In) ([]byte, error),
+	authorize func(context.Context, *sql.Tx, In) error,
+	apply func(context.Context, *sql.Tx, In) (Out, error),
+) (*Action[In, Out], error)
+```
+
+Require a nonempty operation ID, positive retention and deterministic versioned encoding. Hash the normalized input used by apply. Scope keys to the canonical operation across transports and distinguish delegated from direct calls. Bind the grant and approval ID to the immutable replay record for delegated work. Never return a previous grant’s result.
+
+Prepare stores an expiring request and the exact reviewed input. Pending serves the trusted review page after user verification. Confirm conditionally changes that same pending record after CSRF and user checks. Consume must compare the persisted approval with the freshly derived key, grant, revision, digest and expiry and atomically transition approved to consumed. Cancel invalidates pending or approved work conditionally. Reject confirmation after cancellation or consumption. Require approval whenever the server principal is Delegated, for MCP and in-app calls alike.
+
+Check current access in the transaction even on replay. For new delegated work verify and consume approval before apply. Complete the replay record before commit. Verify the registered handler still matches at sealing. A matching authorized replay returns the stored result without applying or consuming again. Never expose the raw apply callback as a tool.
+
+## Test support
+
+Package wiretest. Provide isolated fixtures for the real admission path, deterministic identity outcomes, typed records and bounded cache behavior. Use testing/synctest for time and testing.TB cleanup for owned resources.
+
+```go
+func Authenticator(p identity.Principal, result identity.Outcome) identity.Authenticator
+func Reader[T any](records map[string]T) store.Reader[T]
+func Cache[T any](t testing.TB, capacity int) *cache.Cache[T]
+func Invoke[In, Out any](ctx context.Context, s *wire.Server, proc rpc.Unary[In, Out], in In) (Out, error)
+```
+
+The fixture Authenticator checks the requested audience against the fixture principal before returning allow. Invoke uses the bound registry and the same authentication and policy chain as an app call. Include fixtures for denial, an unavailable provider and cancellation. Use real databases and connections for transaction and transport guarantees.
+
+## File storage
+
+Package object. The service verifies the principal and resolves a scoped key before requesting a URL. Sign only the allowed operation and use short lifetimes. Keep signed URLs out of logs.
+
+```go
+type Upload struct {
+	Method string
+	URL    *url.URL
+	Header http.Header
+}
+
+type Signer interface {
+	SignUpload(ctx context.Context, key string, size int64, mediaType string, ttl time.Duration) (Upload, error)
+	VerifyUpload(ctx context.Context, key string, size int64, mediaType string) (version string, err error)
+	DownloadURL(ctx context.Context, key, version string, ttl time.Duration) (*url.URL, error)
+}
+```
+
+Start with signed PUT requests. Bind required headers and use an opaque single-use staging key. Reauthorize completion and verify actual size, content type and immutable object version against the saved intent. DownloadURL must reject an empty version and sign only the verified immutable version. Reject providers that cannot pin or safely promote that version. Expire abandoned objects. Form POST policies are outside this profile.
 
 ## Errors and status codes
 
@@ -205,17 +653,22 @@ type ErrorMapper interface {
 func WithErrorMapper(mapper ErrorMapper) Option
 ```
 
-Return 401 for missing credentials, 403 for a denied action, 429 for a caller quota and 503 for an unavailable service. Preserve the original 426 response when Werks requires a client update. After headers are sent, use the stream's terminal error mechanism.
+Return 401 for missing credentials, 403 for denied access, 429 for caller quota and 503 for provider failure. Preserve the original Werks 426 response. On gRPC and the tunnel, a retired build gets FailedPrecondition with fw-reload-required and fw-build trailers. A generic precondition failure must never trigger a reload.
 
 ## Health and logging
 
-Package wire. A failing required check removes an app from rotation. An optional check can mark it degraded. Keep the public liveness probe independent of external services.
+Proposed in Werks app. Werks owns both probe endpoints through its existing WithHealthChecks option. Wire supplies dependency callbacks through Werks handler options. Required failures affect readiness. Optional failures report degradation.
+
+```go
+func WithRequiredCheck(name string, check func(context.Context) error) HandlerOption
+func WithOptionalCheck(name string, check func(context.Context) error) HandlerOption
+func WithDraining(draining func() bool) HandlerOption
+```
+
+Package wire. Send structured logs to stdout. The collector owns rotation and retention. Only authorized operators may access detailed status.
 
 ```go
 func WithLogger(logger *slog.Logger) Option
-func WithHealthChecks(livePath, readyPath string) Option
-func WithRequiredCheck(name string, check func(context.Context) error) Option
-func WithOptionalCheck(name string, check func(context.Context) error) Option
 
 type Status struct {
 	Ready         bool
@@ -225,7 +678,8 @@ type Status struct {
 	DroppedLogs   uint64
 }
 
+func (s *Server) Draining() bool
 func (s *Server) Status() Status
 ```
 
-Status returns a snapshot without running new checks. Restrict detailed status to authorized operators. Send structured logs through slog and let the configured destination own retention.
+Status reads the latest snapshot. The Widgets dashboard consumes an authorized view of call counts and pressure. Link HTTP, SSR, RPC and tunnel spans to trace one operation end to end.
