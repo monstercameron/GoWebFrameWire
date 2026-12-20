@@ -1,6 +1,8 @@
 # Agent workflows for GoWebFrame
 
-**Planning only · Go 1.28.** Start with two outcomes. A user can review a proposed change in the real app and undo it safely. A developer can reproduce a reported failure before changing the app. Use the same feed for both.
+**Implementation status · Go 1.28.** The [typed draft stream](../draft/) and [headless editor example](../examples/draftreview/) cover the local suggestion, review and undo flow. The Widgets review panel, reconnectable Werks stream and developer replay integration are still planned.
+
+Start with two outcomes. A user can review a proposed change in the real app and undo it safely. A developer can reproduce a reported failure before changing the app. Use the same feed for both.
 
 ## What to prioritize
 

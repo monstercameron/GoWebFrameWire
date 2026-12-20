@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-draft.30
+
+- Add cancellable, bounded typed draft streams and a feed editor example with validated suggestions, grouped Werks undo and explicit publication and compensation.
+
 ## 0.1.0-draft.29
 
 - Exercise delegated MCP posting across two Wire servers and independent PostgreSQL pools, including human confirmation, lost responses and revoked replay.

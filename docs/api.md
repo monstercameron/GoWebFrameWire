@@ -371,6 +371,29 @@ Mount MCP outside app cookie authentication. Reject the application audience as 
 
 ## Assistant drafts
 
+The [draft package](../draft/stream.go) runs one synchronous producer per attempt. A producer reports the encoded byte count for each event. The [editor example](../examples/draftreview/) measures preview and field bytes itself and validates the completed candidate. No model SDK is required.
+
+```go
+type Limits struct {
+	MaxChunks int
+	MaxBytes  int64
+}
+
+type Event[T any] struct {
+	RunID    string
+	Revision uint64
+	Sequence uint64
+	Bytes    int
+	Value    T
+}
+
+type Producer[T any] func(ctx context.Context, emit func(value T, bytes int) error) error
+func New[T any](runID string, revision uint64, limits Limits, produce Producer[T]) (*Stream[T], error)
+func (s *Stream[T]) Run(ctx context.Context, consume func(Event[T]) error) error
+```
+
+`Run` returns the first failure and waits for any active callback. Never retry a paid call automatically. A host must bound provider input and response sizes independently of reported event counts. The following application contract describes the planned Werks transport integration.
+
 Example application package shared. The browser and server import these types directly. The model may suggest only editable fields. The server assigns run identity and sequence numbers. The client associates each subscription with its starting revision and ignores all callbacks from superseded subscriptions. Keep the complete suggestion separate from live form values.
 
 ```go
