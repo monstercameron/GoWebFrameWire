@@ -48,16 +48,21 @@ func TestHTMLeXStreamThroughWireProxy(t *testing.T) {
 	ack := make(chan struct{})
 	canceled := make(chan struct{})
 	producerDone := make(chan struct{})
+	releaseSuperseded := make(chan struct{})
+	supersededDone := make(chan struct{})
+	var supersedeCalls atomic.Int32
+	var retryCalls atomic.Int32
 	var writes atomic.Int32
 	upstreamMux := http.NewServeMux()
 	upstreamMux.HandleFunc("POST /posts", func(w http.ResponseWriter, r *http.Request) {
 		kind, err := fragment.Negotiate(w.Header(), r)
-		if err != nil || kind != fragment.HTMLeX {
-			http.Error(w, "expected HTMLeX marker", 400)
+		if err != nil {
+			http.Error(w, "conflicting representation marker", 400)
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 8192)
-		if err := r.ParseMultipartForm(8192); err != nil || r.PostForm.Get("intent") != "publish" {
+		parseErr := r.ParseMultipartForm(8192)
+		if parseErr != nil && parseErr != http.ErrNotMultipart || r.PostForm.Get("intent") != "publish" {
 			http.Error(w, "expected multipart submission with intent", 400)
 			return
 		}
@@ -81,9 +86,17 @@ func TestHTMLeXStreamThroughWireProxy(t *testing.T) {
 			return
 		}
 		writes.Add(1)
+		if kind == fragment.Document {
+			http.Redirect(w, r, "/fallback", http.StatusSeeOther)
+			return
+		}
 		if err := htmlex.Write(r.Context(), w, &app.App{}, part); err != nil {
 			t.Error(err)
 		}
+	})
+	upstreamMux.HandleFunc("GET /fallback", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, "<!doctype html><html><body><p>native fallback complete</p></body></html>")
 	})
 	acknowledge := sync.OnceFunc(func() { close(ack) })
 	upstreamMux.HandleFunc("POST /ack", func(w http.ResponseWriter, _ *http.Request) {
@@ -117,6 +130,114 @@ func TestHTMLeXStreamThroughWireProxy(t *testing.T) {
 		})
 		if err != nil && !errors.Is(err, context.Canceled) {
 			t.Errorf("HTMLeX Stream() error = %v", err)
+		}
+	})
+	upstreamMux.HandleFunc("GET /chunks", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			t.Error("chunk fixture writer does not flush")
+			return
+		}
+		for _, chunk := range []string{
+			"<frag", `ment target="#chunks(append)"><span>one</span></frag`,
+			`ment><fragment target="#chunks(append)"><span>two</span></frag`, "ment>",
+		} {
+			if _, err := io.WriteString(w, chunk); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	})
+	upstreamMux.HandleFunc("GET /modes", func(w http.ResponseWriter, r *http.Request) {
+		fragments := []struct {
+			id       string
+			strategy htmlex.Strategy
+			text     string
+		}{
+			{"inner", htmlex.InnerHTML, "inner-new"},
+			{"outer", htmlex.OuterHTML, "outer-new"},
+			{"append", htmlex.Append, "append-new"},
+			{"prepend", htmlex.Prepend, "prepend-new"},
+			{"before-target", htmlex.Before, "before-new"},
+			{"after-target", htmlex.After, "after-new"},
+			{"remove", htmlex.Remove, ""},
+		}
+		parts := make([]htmlex.Fragment, 0, len(fragments))
+		for _, item := range fragments {
+			node := h.Div(h.T(item.text))
+			if item.strategy == htmlex.OuterHTML {
+				node = h.Div(h.ID(item.id), h.T(item.text))
+			}
+			part, err := htmlex.New(item.id, item.strategy, node)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			parts = append(parts, part)
+		}
+		if err := htmlex.Write(r.Context(), w, &app.App{}, parts...); err != nil {
+			t.Error(err)
+		}
+	})
+	upstreamMux.HandleFunc("GET /alias", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("keep") != "yes" || r.URL.Query().Get("q") != "two words" {
+			t.Errorf("aliased GET query = %q, want keep=yes and q=two words", r.URL.RawQuery)
+			http.Error(w, "GET query values were not composed", http.StatusBadRequest)
+			return
+		}
+		part, err := htmlex.New("alias-output", htmlex.Append, h.Div(h.T("query-ok")))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if err := htmlex.Write(r.Context(), w, &app.App{}, part); err != nil {
+			t.Error(err)
+		}
+	})
+	upstreamMux.HandleFunc("GET /incomplete", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, `<fragment target="#incomplete(append)"><span>must-not-appear</span>`)
+	})
+	upstreamMux.HandleFunc("GET /retry", func(w http.ResponseWriter, _ *http.Request) {
+		attempt := retryCalls.Add(1)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if attempt == 1 {
+			_, _ = io.WriteString(w, `<fragment target="#retry(append)"><span>partial</span></fragment><fragment target="#retry(append)"><span>incomplete`)
+			return
+		}
+		_, _ = io.WriteString(w, `<fragment target="#retry(append)"><span>second-attempt</span></fragment>`)
+	})
+	upstreamMux.HandleFunc("GET /supersede", func(w http.ResponseWriter, _ *http.Request) {
+		attempt := supersedeCalls.Add(1)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if attempt > 1 {
+			_, _ = io.WriteString(w, `<fragment target="#supersede(innerHTML)"><span>new</span></fragment>`)
+			return
+		}
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			t.Error("supersede fixture writer does not flush")
+			return
+		}
+		_, _ = io.WriteString(w, `<fragment target="#supersede(innerHTML)"><span>old-first</span></fragment>`)
+		flusher.Flush()
+		<-releaseSuperseded
+		_, _ = io.WriteString(w, `<fragment target="#supersede(innerHTML)"><span>old-late</span></fragment>`)
+		flusher.Flush()
+		close(supersededDone)
+	})
+	upstreamMux.HandleFunc("POST /release-superseded", func(w http.ResponseWriter, _ *http.Request) {
+		close(releaseSuperseded)
+		<-supersededDone
+		w.WriteHeader(http.StatusNoContent)
+	})
+	upstreamMux.HandleFunc("GET /counts", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(map[string]int32{
+			"retry": retryCalls.Load(), "supersede": supersedeCalls.Load(),
+		}); err != nil {
+			t.Error(err)
 		}
 	})
 	upstream := httptestServer(t, upstreamMux)
@@ -163,7 +284,15 @@ func TestHTMLeXStreamThroughWireProxy(t *testing.T) {
 <form method="post" action="/posts" post="/posts" request-marker validation="422">
 <label>Post <input name="body"></label><button name="intent" value="publish">Publish</button>
 </form><div id="errors" role="alert"></div><ul id="posts"></ul>
-<button id="stream" GET="/stream" target="#feed(append)">stream</button><div id="feed"></div></body></html>`); err != nil {
+<button id="stream" GET="/stream" target="#feed(append)">stream</button><div id="feed"></div>
+<button id="run-chunks" GET="/chunks" target="#chunks(append)">chunks</button><div id="chunks"></div>
+<form method="get" action="/legacy-search" get="/alias?keep=yes" data-htmlex-target="#alias-output(append)"><label>Query <input name="q" value="two words"></label><button id="alias-action" type="submit">Search</button></form><div id="alias-output"></div>
+<button id="run-modes" GET="/modes">modes</button>
+<div id="inner">inner-old</div><div id="outer">outer-old</div><div id="append">append-old</div><div id="prepend">prepend-old</div>
+<div id="before-target"></div><div id="after-target"></div><div id="remove">remove-old</div>
+<button id="run-incomplete" GET="/incomplete" target="#incomplete(append)">incomplete</button><div id="incomplete"></div>
+<button id="run-retry" GET="/retry" target="#retry(append)">retry</button><div id="retry"></div>
+<button id="run-supersede" GET="/supersede" target="#supersede(innerHTML)">supersede</button><div id="supersede"></div></body></html>`); err != nil {
 				t.Error(err)
 			}
 			return
@@ -185,8 +314,8 @@ func TestHTMLeXStreamThroughWireProxy(t *testing.T) {
 		t.Fatalf("browser proof failed: %v\n%s", err, output)
 	}
 	t.Logf("browser proof: %s", strings.TrimSpace(string(output)))
-	if got := writes.Load(); got != 1 {
-		t.Errorf("writes = %d, want one valid submission", got)
+	if got := writes.Load(); got != 2 {
+		t.Errorf("writes = %d, want one enhanced and one native valid submission", got)
 	}
 
 	select {
