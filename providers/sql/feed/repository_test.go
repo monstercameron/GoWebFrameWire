@@ -72,6 +72,63 @@ func TestRepository(t *testing.T) {
 	}
 }
 
+func TestSQLiteRepositorySurvivesPoolRestart(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "feed.db")
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		t.Fatal(err)
+	}
+
+	pool, err := sqlite.Open(ctx, path, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if pool != nil {
+			if err := pool.Close(); err != nil {
+				t.Errorf("close SQLite pool: %v", err)
+			}
+		}
+	})
+	schema, err := feed.Schema(sqlstore.SQLite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.ExecContext(ctx, schema); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := feed.New(pool, sqlstore.SQLite, sqlite.Classify, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := store.Scope{Tenant: "north", Principal: "ada:rev1"}
+	if err := repo.Create(ctx, scope, feed.Post{ID: "persisted", Rank: 7, Body: "survives restart"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.Close(); err != nil {
+		t.Fatal(err)
+	}
+	pool = nil
+
+	pool, err = sqlite.Open(ctx, path, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err = feed.New(pool, sqlstore.SQLite, sqlite.Classify, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.Read(ctx, scope, "persisted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := feed.Post{ID: "persisted", Rank: 7, Body: "survives restart"}
+	if got.Value != want || got.Revision != 1 {
+		t.Fatalf("got record %+v, want %+v at revision 1", got, want)
+	}
+}
+
 func dsn(t *testing.T, key string) string {
 	t.Helper()
 	value := os.Getenv(key)
