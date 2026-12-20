@@ -19,6 +19,8 @@ the nested module; verify it from `site/` separately.
 
 The optional [SQL module](../providers/sql/README.md) pins Wire at commit `fa34777` and keeps each database driver in its own package.
 
+The optional [MCP module](../mcp/README.md) pins Wire at commit `643acc5` and isolates the official Go SDK from the root dependency graph.
+
 Additional database providers, protocol interoperability adapters and CLI tools
 belong in their own modules when they need dependencies beyond the standard
 library. Provider modules depend on the root contracts and the driver's

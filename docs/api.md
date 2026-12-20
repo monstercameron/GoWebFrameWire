@@ -313,7 +313,7 @@ Ignore returned values unless the outcome explicitly allows use. Rotate atomical
 
 ## Production MCP
 
-Optional module wire/mcp. Mount the official Go SDK handler for stateless Streamable HTTP. Advertise protected resource metadata and validate the exact configured resource audience. Reject invalid supplied Origins with 403. Require verified user and client, apply PerAgent quotas and keep the developer MCP server in fw.
+The optional [MCP adapter](../mcp/README.md) mounts stateless Streamable HTTP with the official Go SDK. Configure a dedicated Wire server for the resource audience. Its binding supplies the registry. Configure PerAgent quotas through Wire. Keep developer MCP in fw. The query API below is implemented. WithApprovalPage and WithActionTool remain proposals.
 
 ```go
 type Server struct {
@@ -322,7 +322,15 @@ type Server struct {
 
 type Option func(*config) error
 
-func New(s *wire.Server, reg rpc.Registrar, resource *url.URL, opts ...Option) (*Server, error)
+type ResourceConfig struct {
+	URL                 *url.URL
+	ApplicationAudience string
+	Issuers             []string
+	Origins             []string
+	AllowMissingOrigin  bool
+}
+
+func New(s *wire.Server, resource ResourceConfig, opts ...Option) (*Server, error)
 func (s *Server) Handler() http.Handler
 
 func WithApprovalPage(page *url.URL) Option
