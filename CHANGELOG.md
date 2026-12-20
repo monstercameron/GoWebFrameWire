@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-draft.19
+
+- Add PostgreSQL grant revisions, transactional grant checks and single-use approvals bound to the exact reviewed input. Exercise rollback and authorized replay across independent pools.
+
 ## 0.1.0-draft.18
 
 - Share revocable Werks sessions, fixed-window quotas and transaction-bound operation replay across PostgreSQL-backed replicas. Keep table creation explicit.

@@ -30,6 +30,16 @@ Install `pgsession.Schema`, `pgquota.Schema`, `pgquota.ExpiryIndex` and `pgrepla
 - Configure `pgquota.New(pool, namespace, allowance, window)` through `wire.WithQuota`. The PostgreSQL 14+ database clock sets fixed windows. All replicas must agree on namespace and limits. Caller quotas and process-local capacity have separate lifetimes. An unavailable quota provider fails closed.
 - Give `pgreplay.New(tx)` the application's READ COMMITTED transaction. Scope a Werks replay key to the caller and procedure, and digest a versioned canonical input. For a new claim, apply the business effect, complete the claim with public response bytes and call its Commit before committing the SQL transaction. Roll back the entire transaction on failure. Recheck resource access and `ReplayResult.Authorizes` on every repeat. The adapter stores at most 1 MiB of public bytes per result. Set a positive retention window of at most 30 days. Zero result expiry takes the 30-day cap. Schedule deletion of expired records separately. Never send driver errors to callers.
 
+## Delegated writes
+
+Install `pggrant.Schema` and `pgapproval.Schema` separately. A grant has one live revision for each tenant, subject, issuer, audience and client. Provision and revoke by expected revision. Use `Store.Revision` for fresh delivery checks. Fail closed on a database error. Keep different application audiences separate.
+
+1. Verify the user, client, grant, resource and operation. Give `Prepare` a random opaque approval ID and at most 64 KiB of versioned canonical input, including the target and expected revision. Derive `Digest` with `rpc.ReplayDigest` from those same bytes. The scoped operation key is unique. Use a new operation ID to request a changed action.
+2. Authorize the signed-in user before displaying `Pending`. Treat the approval ID as a locator. Confirm or cancel only through a CSRF-protected app action. The store does not authenticate the reviewer. Keep approval input private and expire it promptly. Retain operation bindings through the retry window.
+3. On resume, reauthenticate, check expiry and recompute the binding. Claim replay in a READ COMMITTED transaction, then call `pggrant.Lock` on that transaction before consuming or replaying. It holds a shared lock against concurrent revocation. Recheck resource ownership and permissions. For a new claim, call `Consume` and commit the effect and replay result together. On a repeat, verify the stored grant and approval digests before returning any result.
+
+See the [two-pool transaction test](pgapproval/replay_test.go). The HTTP review page and MCP transport remain separate work.
+
 ## Verification
 
 Run `go test -count=1 ./...` here for local tests including real SQLite files. The [database CI job](../../.github/workflows/root.yml) supplies disposable PostgreSQL 17 and MySQL 8.4 instances, sets `WIRE_POSTGRES_DSN` and `WIRE_MYSQL_DSN`, and enables `WIRE_TEST_MIGRATIONS=1`. Use only clean, disposable databases. Tests create tables, terminate their own transaction connections and deliberately leave a failed MySQL migration for inspection. Discard those databases after the run.
