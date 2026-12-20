@@ -256,7 +256,9 @@ func TestFileMergesVaryAndRejectsExcludedRoutes(t *testing.T) {
 
 func TestDecodeRequestBoundsAndExclusions(t *testing.T) {
 	var received string
+	called := false
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
 		b, err := io.ReadAll(r.Body)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -325,6 +327,18 @@ func TestDecodeRequestBoundsAndExclusions(t *testing.T) {
 	encodedLimitHandler.ServeHTTP(encodedTooLargeRec, encodedTooLarge)
 	if encodedTooLargeRec.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("encoded limit got status %d, want %d (encoded bytes=%d)", encodedTooLargeRec.Code, http.StatusRequestEntityTooLarge, largeEncoded.Len())
+	}
+
+	called = false
+	unsupported := httptest.NewRequest(http.MethodPost, "/upload", strings.NewReader("opaque"))
+	unsupported.Header.Set("Content-Encoding", "br")
+	unsupportedRec := httptest.NewRecorder()
+	h.ServeHTTP(unsupportedRec, unsupported)
+	if unsupportedRec.Code != http.StatusUnsupportedMediaType {
+		t.Errorf("unsupported encoding got status %d, want %d", unsupportedRec.Code, http.StatusUnsupportedMediaType)
+	}
+	if called {
+		t.Error("unsupported encoding reached handler")
 	}
 
 	excluded := httptest.NewRequest(http.MethodPost, "/grpc", strings.NewReader("opaque"))
