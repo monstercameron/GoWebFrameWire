@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-draft.34
+
+- Add the optional `fw-wire` v1 subprocess adapter for static application checks, authenticated status, offline migration planning and explicit apply. Keep the three SQL drivers in the nested provider module.
+
 ## 0.1.0-draft.33
 
 - Share configuration validation with redacted inspection, preserving explicit zero overrides and rejecting invalid Unicode file references.

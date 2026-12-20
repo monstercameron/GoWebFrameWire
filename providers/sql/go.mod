@@ -6,7 +6,7 @@ require (
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/monstercameron/GoWebFrameWerks v1.14.2
-	github.com/monstercameron/GoWebFrameWire v0.1.0-draft.3.0.20261220175715-07abefcd5717
+	github.com/monstercameron/GoWebFrameWire v0.1.0-draft.3.0.20261220192544-f058f8c33d8f
 	modernc.org/sqlite v1.64.0
 )
 

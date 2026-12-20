@@ -23,6 +23,8 @@ Import `wire "github.com/monstercameron/GoWebFrameWire"`. The first published pr
 
 Use `@main` for the latest merged development APIs. The native server wraps `http.Handler` and supports graceful drain, protected routes, scoped identities, Werks session cookies and dependency probes. See the [server example](example_native_test.go) and [tested upstream contracts](docs/upstream-fixtures.md). These APIs can change before v1.
 
+The [fw adapter](docs/fw-adapter.md) validates application settings, reads protected HTTPS status and plans or applies reviewed SQL migrations. It builds separately so the Werks CLI and Wire root stay independent of the database drivers. The Werks command integration is tracked in [#59](https://github.com/monstercameron/GoWebFrameWire/issues/59).
+
 The optional [MCP adapter](mcp/README.md) exposes selected Werks queries and actions through stateless Streamable HTTP. Actions require an independent human review page and application callbacks that check durable approval and commit the write safely.
 
 The [draft stream](draft/stream.go) delivers typed suggestions with backpressure and cancellation. The [feed editor example](examples/draftreview/) stages validated results for review and groups approved edits into one Werks undo command. Publishing requires a separate confirmation.

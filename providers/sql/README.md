@@ -1,6 +1,6 @@
 # SQL providers
 
-This optional module targets Go 1.28rc1 and pins Wire at the merged commit containing the signed upload service. The application owns each `*sql.DB`, its connection limits, TLS policy, schema and shutdown. Set explicit connection timeouts. Avoid writing DSNs and raw driver errors to logs or responses.
+This optional module targets Go 1.28rc1 and pins Wire at commit `f058f8c` for static configuration inspection and protected status. The application owns each `*sql.DB`, its connection limits, TLS policy, schema and shutdown. Set explicit connection timeouts. Avoid writing DSNs and raw driver errors to logs or responses.
 
 | Package | Driver | License | Behavior |
 | --- | --- | --- | --- |
@@ -21,6 +21,8 @@ PostgreSQL checks expiry with its own clock. Persisted deadlines truncate to mic
 The [feed repository](feed/repository.go) expects the handler to verify access to the entire tenant feed. Set `store.Scope.Principal` from the current authorization scope and revision. It binds cursors to that scope. The SQL filters by tenant. Applications with finer access rules must include those filters in the query and enforce them on writes.
 
 Open one pool at startup with `postgres.Open(ctx, dsn)`, `mysql.Open(ctx, dsn)` or `sqlite.Open(ctx, path, busyTimeout)`. Pass the pool, corresponding engine, driver's `Classify` and an application-managed cursor signing key of at least 32 bytes to `feed.New`. Use the same signing key on all replicas. The reference queries use default driver isolation. Edits compare the expected revision inside a Werks transaction, increment on an actual change and retain the old revision on identical input. Test error categories with `errors.Is`. Reauthorize before reading or writing. Never replay a write after an unknown commit outcome.
+
+The optional [fw adapter](../../docs/fw-adapter.md) links all three drivers in a separate executable. Only explicit migration apply opens a database.
 
 ## Explicit migrations
 
