@@ -11,7 +11,9 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 	wire "github.com/monstercameron/GoWebFrameWire"
+	"github.com/monstercameron/GoWebFrameWire/cache"
 	"github.com/monstercameron/GoWebFrameWire/identity"
+	"github.com/monstercameron/GoWebFrameWire/store"
 	"github.com/monstercameron/GoWebFrameWire/wiretest"
 )
 
@@ -69,4 +71,86 @@ func TestInvokeUsesServerAuthority(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestMemoryReaderHasStableBoundedScopedPages(t *testing.T) {
+	reader, err := wiretest.NewMemoryReader([]wiretest.ReaderRecord[string]{
+		{Scope: store.Scope{Tenant: "tenant-a", Principal: "ada"}, Key: "c", Record: store.Record[string]{Value: "C", Revision: 3}},
+		{Scope: store.Scope{Tenant: "tenant-a", Principal: "ada"}, Key: "a", Record: store.Record[string]{Value: "A", Revision: 1}},
+		{Scope: store.Scope{Tenant: "tenant-a", Principal: "kim"}, Key: "b", Record: store.Record[string]{Value: "other", Revision: 2}},
+		{Scope: store.Scope{Tenant: "tenant-a", Principal: "ada"}, Key: "b", Record: store.Record[string]{Value: "B", Revision: 2}},
+	}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := store.Scope{Tenant: "tenant-a", Principal: "ada"}
+	first, err := reader.List(t.Context(), scope, "", 2)
+	if err != nil || len(first.Items) != 2 || first.Items[0].Value != "A" || first.Items[1].Value != "B" || first.Next == "" {
+		t.Fatalf("first page = (%+v, %v), want A, B and continuation", first, err)
+	}
+	second, err := reader.List(t.Context(), scope, first.Next, 2)
+	if err != nil || len(second.Items) != 1 || second.Items[0].Value != "C" || second.Next != "" {
+		t.Fatalf("second page = (%+v, %v), want C and no continuation", second, err)
+	}
+	if _, err := reader.List(t.Context(), store.Scope{Tenant: scope.Tenant, Principal: "kim"}, first.Next, 2); !errors.Is(err, store.ErrInvalidCursor) {
+		t.Fatalf("other principal cursor got %v, want invalid cursor", err)
+	}
+	if _, err := reader.List(t.Context(), scope, "", 3); !errors.Is(err, store.ErrInvalidArgument) {
+		t.Fatalf("oversized page got %v, want invalid argument", err)
+	}
+}
+
+func TestInvokeUsesMemoryReaderAndBoundedCacheScopes(t *testing.T) {
+	reader, err := wiretest.NewMemoryReader([]wiretest.ReaderRecord[string]{
+		{Scope: store.Scope{Tenant: "tenant-a", Principal: "ada"}, Key: "same", Record: store.Record[string]{Value: "ada value", Revision: 1}},
+		{Scope: store.Scope{Tenant: "tenant-a", Principal: "kim"}, Key: "same", Record: store.Record[string]{Value: "kim value", Revision: 1}},
+	}, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, err := cache.New(cache.Limits[string]{Entries: 2, Bytes: 1024, Pending: 2, Size: func(value string) int64 { return int64(len(value)) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	contract := rpc.NewRegistry()
+	query := rpc.Query[string, string](contract, "fixture.read")
+	var callers []wiretest.Caller
+	for _, subject := range []string{"ada", "kim"} {
+		callers = append(callers, wiretest.Caller{Token: "fixture-" + subject, User: identity.Principal{
+			Subject: subject, Tenant: "tenant-a", Audience: "fixture", Issuer: "test", ExpiresAt: time.Now().Add(time.Minute),
+		}, Outcome: identity.Allow()})
+	}
+	s := wiretest.New(t, wire.WithRegistry(contract),
+		wire.WithAuthenticator("fixture", callerSet(callers)),
+		wire.WithProcedure(query, func(ctx context.Context, key string) (string, error) {
+			principal, ok := identity.From(ctx)
+			if !ok {
+				return "", errors.New("missing principal")
+			}
+			scope := store.Scope{Tenant: principal.Tenant, Principal: principal.Subject}
+			cacheKey := cache.Key{Scope: scope.Tenant + "/" + scope.Principal + "/read", Name: key}
+			record, err := values.Load(ctx, cacheKey, time.Minute, func(ctx context.Context) (string, error) {
+				item, err := reader.Read(ctx, scope, key)
+				return item.Value, err
+			})
+			return record, err
+		}, func(context.Context, identity.Principal) identity.Outcome { return identity.Allow() }))
+	for i, want := range []string{"ada value", "kim value", "ada value"} {
+		caller := callers[i%2]
+		got, err := wiretest.Invoke(t.Context(), s, caller, query, "same")
+		if err != nil || got != want {
+			t.Fatalf("call %d got (%q, %v), want (%q, nil)", i, got, err, want)
+		}
+	}
+}
+
+type callerSet []wiretest.Caller
+
+func (cs callerSet) Authenticate(ctx context.Context, credential identity.Credential, audience string) (identity.Principal, identity.Outcome) {
+	for _, caller := range cs {
+		if credential.Header().Get("Authorization") == "Bearer "+caller.Token {
+			return caller.Authenticate(ctx, credential, audience)
+		}
+	}
+	return identity.Principal{}, identity.Unauthenticated()
 }

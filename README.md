@@ -43,11 +43,17 @@ Use [`dependency.Do`](dependency/retry.go) only at the initiating dependency cal
 
 [`compresshttp.File`](compresshttp/compresshttp.go) selects precompressed static assets. Mount `compresshttp.DecodeRequest` on routes accepting bounded gzip input. Streaming responses keep their own flush behavior.
 
-## Tracing and audit on main
+## Metrics, tracing and audit on main
+
+Pass `wire.WithRPCMetrics(rpc.NewMetricsRegistry())` to `wire.New` and keep the registry to inspect completed calls and in-flight counts. For SSR, create a separate [render registry](metrics/observer_native.go) with `metrics.New("feed")` and pass `app.WithObserver(registry.Observer("feed"))` to the Werks handler. Use fixed labels. Unregistered names share one bucket. Restrict snapshots to authorized operators.
 
 Use `trace.Wrap(s.Wrap(handler), false)` to propagate a W3C version-00 trace with local sampling disabled. The outer wrapper replaces inbound trace headers and removes baggage and vendor state. Read `rpc.TraceFromContext(ctx)` in handlers. Each RPC invocation gets its own span ID. Use `trace.InjectHTTP(ctx, req.Header)` and attach the returned context to an outbound request. The caller owns exporting spans and metrics.
 
 For mandatory auditing, call `audit.Before(ctx, op, sink, effect)` **after** checking resource access. It records an attempt and blocks the effect on sink failure, cancellation or credential expiry. Use the same application transaction for both writes when they must commit together. The [protected action test](telemetry_native_test.go) shows the separate audit sink and diagnostic logger.
+
+## Testing on main
+
+Use `wiretest.New` and `wiretest.Invoke` to exercise registered procedures with a test caller. [The scoped reader example](wiretest/wiretest_test.go) uses `wiretest.NewMemoryReader` and the bounded cache to test isolation. Fixture cursors are unsigned. Exercise authenticated pagination and durable transactions separately against the chosen database.
 
 ## Werks integration on main
 

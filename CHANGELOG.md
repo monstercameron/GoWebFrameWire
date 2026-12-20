@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-draft.13
+
+- Collect bounded Werks SSR outcomes and durations. Settle RPC metrics even when a handler panics.
+- Add scoped, paginated in-memory reader fixtures for protected procedure and cache tests.
+
 ## 0.1.0-draft.12
 
 - Added Werks SSE checks before admission and delivery. A changed credential revision discards queued events.
