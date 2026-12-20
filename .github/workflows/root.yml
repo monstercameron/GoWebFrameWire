@@ -72,6 +72,8 @@ jobs:
             GOOS=js GOARCH=wasm go -C "$dir" vet ./...
             GOOS=js GOARCH=wasm go -C "$dir" build ./...
           done < "$RUNNER_TEMP/wire-modules.tsv"
+          GOOS=js GOARCH=wasm go -C interop/ingress vet ./shared ./browserwasm
+          GOOS=js GOARCH=wasm go -C interop/ingress build -o "$RUNNER_TEMP/ingress.wasm" ./browserwasm
       - name: Install the public module in a fresh consumer
         shell: bash
         run: |

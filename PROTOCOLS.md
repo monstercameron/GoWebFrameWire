@@ -119,7 +119,7 @@ Choose one HTTP encoder per route, either the app or the ingress. The gateway pa
 3. Open two subscriptions on one socket. Cancel one and verify the backend observes cancellation while the other keeps receiving events. Repeat with a deadline, a stalled client and a backend restart.
 4. Block WebSocket upgrades and verify an explicitly bound read still works over HTTP. Confirm an in-flight write is never silently retried. Run the previous-client fixture against the current server.
 
-Werks’ [native package tests](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/rpc/grpcws/grpcws_test.go) passed during this review, including a hand-written HTTP/2 test backend. The Wasm package also built. Real browser and independent gRPC interoperability through Wire remain to be demonstrated.
+The [Chromium fixture](interop/ingress/) verifies a shared Go unary call over two TLS Extended CONNECT hops and a direct HTTP/2 call to the same service. The [native fixture](interop/native/) tests generated protobuf in all four modes over HTTP/2 and an HTTP/1.1 Upgrade tunnel. Browser multiplexing, protobuf over Extended CONNECT and production per-call authorization still require separate proof.
 
 ### Protocol references
 
