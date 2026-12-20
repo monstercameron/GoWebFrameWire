@@ -138,12 +138,13 @@ func TestNewCredentialedPreflightHasVaryAndExplicitPolicy(t *testing.T) {
 func TestCookieProtectionFailsClosedWithoutEvidence(t *testing.T) {
 	called := false
 	h := CookieProtection(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
-	r := httptest.NewRequest(http.MethodPost, "https://feed.example.test/write", nil)
+	body := &countingReader{}
+	r := httptest.NewRequest(http.MethodPost, "https://feed.example.test/write", body)
 	r.Header.Set("Cookie", "session=test")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
-	if called || w.Code != http.StatusForbidden {
-		t.Fatalf("handler called=%v status=%d", called, w.Code)
+	if called || w.Code != http.StatusForbidden || body.read {
+		t.Fatalf("handler called=%v status=%d body_read=%v, want denial before handler or body read", called, w.Code, body.read)
 	}
 }
 

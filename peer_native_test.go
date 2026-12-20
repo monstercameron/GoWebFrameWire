@@ -290,15 +290,15 @@ func TestIntegratedBoundaryReportsDenialsAndOptInClientIP(t *testing.T) {
 		w.WriteHeader(204)
 	}))
 	cases := []struct {
-		remote, forwarded, origin string
-		status                    int
-		source, client            string
+		remote, forwarded, origin      string
+		status                         int
+		source, client, externalOrigin string
 	}{
-		{"203.0.113.9:443", "", "", 204, "direct", "203.0.113.9"},
-		{"10.0.0.2:443", "203.0.113.7, 10.0.0.1", "", 204, "trusted_proxy", "203.0.113.7"},
-		{"198.51.100.8:443", "192.0.2.77", "", 204, "ignored_forwarding", "198.51.100.8"},
-		{"10.0.0.2:443", "203.0.113.9", "https://outside.test", 403, "trusted_proxy", "203.0.113.9"},
-		{"10.0.0.2:443", "malformed", "", 400, "", ""},
+		{"203.0.113.9:443", "", "", 204, "direct", "203.0.113.9", "https://feed.example.test"},
+		{"10.0.0.2:443", "203.0.113.7, 10.0.0.1", "", 204, "trusted_proxy", "203.0.113.7", "https://feed.example.test"},
+		{"198.51.100.8:443", "192.0.2.77", "", 204, "ignored_forwarding", "198.51.100.8", "https://feed.example.test"},
+		{"10.0.0.2:443", "203.0.113.9", "https://outside.test", 403, "trusted_proxy", "203.0.113.9", "https://feed.example.test"},
+		{"10.0.0.2:443", "malformed", "", 400, "", "", ""},
 	}
 	ids := make([]string, len(cases))
 	for i, tc := range cases {
@@ -337,14 +337,15 @@ func TestIntegratedBoundaryReportsDenialsAndOptInClientIP(t *testing.T) {
 		var log struct {
 			Source string `json:"peer_source"`
 			IP     string `json:"client_ip"`
+			Origin string `json:"external_origin"`
 			ID     string `json:"request_id"`
 			Status int    `json:"status"`
 		}
 		if err := dec.Decode(&log); err != nil {
 			t.Fatal(err)
 		}
-		if log.Source != tc.source || log.IP != tc.client || log.ID != ids[i] || log.Status != tc.status {
-			t.Errorf("case %d log got %+v, want %s %s %s %d", i, log, tc.source, tc.client, ids[i], tc.status)
+		if log.Source != tc.source || log.IP != tc.client || log.Origin != tc.externalOrigin || log.ID != ids[i] || log.Status != tc.status {
+			t.Errorf("case %d log got %+v, want %s %s %s %s %d", i, log, tc.source, tc.client, tc.externalOrigin, ids[i], tc.status)
 		}
 	}
 	if dec.More() {
