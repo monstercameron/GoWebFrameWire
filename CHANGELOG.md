@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-draft.26
+
+- Persist scoped upload intents and verified versions in PostgreSQL. Enforce expiry during completion and fence competing cleanup workers with expiring leases.
+
 ## 0.1.0-draft.25
 
 - Add a private, session-authenticated PostgreSQL review page. Exercise human confirmation before two-pool feed commits and verify the SDK's stateless URL elicitation flow independently.

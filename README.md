@@ -65,7 +65,7 @@ For private pages, use [`render.WithPrivateScope`](render/scope_native.go) with 
 
 ## Signed uploads on main
 
-Use [`object.New`](docs/api.md#file-storage) with an application-supplied signer, repository and resource authorizer. Start a create-only PUT, verify the stored size, media type and version with `Complete`, and issue downloads for that version only. Run `Cleanup` from a bounded worker. The [HTTPS fixture](object/http_test.go) demonstrates the provider contract. A production object-store signer is still required.
+Use [`object.New`](docs/api.md#file-storage) with an application-supplied signer, a [PostgreSQL repository](providers/sql/README.md#postgresql-upload-metadata) or equivalent, and a resource authorizer. Start a create-only PUT, verify the stored size, media type and version with `Complete`, and issue downloads for that version only. Run `Cleanup` from a bounded worker. The [HTTPS fixture](object/http_test.go) demonstrates the provider contract. A production object-store signer is still required.
 
 ## SQL pagination on main
 

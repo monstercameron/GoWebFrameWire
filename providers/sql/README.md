@@ -1,6 +1,6 @@
 # SQL providers
 
-This optional module targets Go 1.28rc1 and pins Wire at the published commit containing separate first-page and continuation statements. The application owns each `*sql.DB`, its connection limits, TLS policy, schema and shutdown. Set explicit connection timeouts. Avoid writing DSNs and raw driver errors to logs or responses.
+This optional module targets Go 1.28rc1 and pins Wire at the merged commit containing the signed upload service. The application owns each `*sql.DB`, its connection limits, TLS policy, schema and shutdown. Set explicit connection timeouts. Avoid writing DSNs and raw driver errors to logs or responses.
 
 | Package | Driver | License | Behavior |
 | --- | --- | --- | --- |
@@ -9,6 +9,12 @@ This optional module targets Go 1.28rc1 and pins Wire at the published commit co
 | `sqlite` | modernc.org/sqlite v1.64.0 | BSD-3-Clause with bundled third-party notices | Local file, foreign keys on each connection, explicit busy timeout, one writer |
 
 These maintained drivers handle protocol negotiation or the SQLite engine. The SQL module graph includes transitive tooling and test dependencies. Run `go list -m all` here to inspect it. Import only your chosen adapter. The root Wire module has no driver dependency. A file-backed SQLite database provides local single-host persistence.
+
+## PostgreSQL upload metadata
+
+Apply `pgobject.Schema`, `pgobject.IntentSchema`, `pgobject.ObjectSchema` and `pgobject.ExpiryIndex` in that order. Pass [`pgobject.New(db)`](pgobject/repository.go) and a compatible object signer to [`object.New`](../../docs/api.md#file-storage). Object bytes remain in the storage provider. The repository keeps staging keys reserved even after cleanup. Budget for one registry row per successful intent creation and never recycle a key while an old capability or worker can use it.
+
+PostgreSQL checks expiry with its own clock. Persisted deadlines truncate to microseconds. Keep server clocks synchronized. Each cleanup pass can claim 1–1000 expired rows. Choose a lease that covers the batch and make staging deletion idempotent. A stopped worker loses its lease, and another worker can reclaim the batch without waiting for a manual reset. See the [two-pool tests](pgobject/repository_test.go).
 
 ## Reference application
 
