@@ -646,6 +646,8 @@ func Bind[In, Out any](
 
 Require a nonempty operation ID, positive retention and deterministic versioned encoding. Hash the normalized input used by apply. Scope keys to the canonical operation across transports and distinguish delegated from direct calls. Bind the grant and approval ID to the immutable replay record for delegated work. Never return a previous grant’s result.
 
+The SQL module implements a private SSR page through [`pgapproval.NewPage`](../providers/sql/pgapproval/page.go). Mount it on the app origin with the [human session and grant checks](../providers/sql/README.md). The [SDK fixture](../mcp/elicitation_test.go) verifies URL elicitation and continuation handling separately. The production MCP action adapter remains proposed.
+
 Prepare stores an expiring request and the exact reviewed input. Pending serves the trusted review page after user verification. Confirm conditionally changes that same pending record after CSRF and user checks. Consume must compare the persisted approval with the freshly derived key, grant, revision, digest and expiry and atomically transition approved to consumed. Cancel invalidates pending or approved work conditionally. Reject confirmation after cancellation or consumption. Require approval whenever the server principal is Delegated, for MCP and in-app calls alike.
 
 Check current access in the transaction even on replay. For new delegated work verify and consume approval before apply. Complete the replay record before commit. Verify the registered handler still matches at sealing. A matching authorized replay returns the stored result without applying or consuming again. Never expose the raw apply callback as a tool.

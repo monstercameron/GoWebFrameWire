@@ -6,6 +6,14 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"html"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -57,6 +65,90 @@ func TestCommitAcrossTwoPools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	t.Run("human review gates the exact write", func(t *testing.T) {
+		principal, human, approval, post := preparePending(t, ctx, grants, approvals)
+		csrf := newSessionCSRF(t)
+		page := approvalPage(t, grants, approvals, principal, human, csrf)
+		get := approvalPageRequest(t, http.MethodGet, approval.ID, "", csrf)
+		getResult := httptest.NewRecorder()
+		page.ServeHTTP(getResult, get)
+		if getResult.Code != http.StatusOK {
+			t.Fatalf("approval GET status = %d, want %d: %s", getResult.Code, http.StatusOK, getResult.Body.String())
+		}
+		wantTarget := "/feeds/" + post.FeedID
+		wantBody := string(post.Body)
+		pageHTML := getResult.Body.String()
+		for _, want := range []string{html.EscapeString(wantTarget), html.EscapeString(wantBody)} {
+			if !strings.Contains(pageHTML, want) {
+				t.Fatalf("approval projection omitted escaped reviewed value %q", want)
+			}
+		}
+		if strings.Contains(pageHTML, wantBody) && strings.Contains(wantBody, "<script>") {
+			t.Fatal("approval projection rendered reviewed body as raw HTML")
+		}
+		digest := approvalFormValue(t, pageHTML, "digest")
+		if strings.Contains(pageHTML, csrf.id) {
+			t.Fatal("review exposed the session cookie")
+		}
+		if approvalFormValue(t, pageHTML, "csrf") != csrf.token {
+			t.Fatal("approval page did not bind the form to the session CSRF token")
+		}
+
+		if got := countApprovalState(t, ctx, poolA, approval.ID, "approved"); got != 0 {
+			t.Fatalf("approved rows before confirmation = %d, want 0", got)
+		}
+		if got := countFor(t, ctx, poolA, approval.Key.OperationID); got != [3]int{} {
+			t.Fatalf("business effects before confirmation = %v, want [0 0 0]", got)
+		}
+		tampered := approvalPageRequest(t, http.MethodPost, approval.ID,
+			url.Values{"csrf": {csrf.token}, "digest": {strings.Repeat("0", len(digest))}, "decision": {"confirm"}}.Encode(), csrf)
+		tamperedResult := httptest.NewRecorder()
+		page.ServeHTTP(tamperedResult, tampered)
+		if tamperedResult.Code != http.StatusConflict {
+			t.Fatalf("tampered POST status = %d, want %d", tamperedResult.Code, http.StatusConflict)
+		}
+		if _, _, err := approvals.Pending(ctx, approval.ID); err != nil {
+			t.Fatalf("tampered POST changed pending approval: %v", err)
+		}
+		if got := countApprovalState(t, ctx, poolA, approval.ID, "approved"); got != 0 {
+			t.Fatalf("approved rows after tampered POST = %d, want 0", got)
+		}
+		if got := countFor(t, ctx, poolA, approval.Key.OperationID); got != [3]int{} {
+			t.Fatalf("business effects after tampered POST = %v, want [0 0 0]", got)
+		}
+
+		confirm := approvalPageRequest(t, http.MethodPost, approval.ID,
+			url.Values{"csrf": {csrf.token}, "digest": {digest}, "decision": {"confirm"}}.Encode(), csrf)
+		confirmResult := httptest.NewRecorder()
+		page.ServeHTTP(confirmResult, confirm)
+		if confirmResult.Code != http.StatusOK || !strings.Contains(confirmResult.Body.String(), "Request approved.") {
+			t.Fatalf("confirmation POST status = %d, want %d: %s", confirmResult.Code, http.StatusNoContent, confirmResult.Body.String())
+		}
+		if got := countApprovalState(t, ctx, poolA, approval.ID, "approved"); got != 1 {
+			t.Fatalf("approved rows after confirmation = %d, want exactly 1", got)
+		}
+		if got := countFor(t, ctx, poolB, approval.Key.OperationID); got != [3]int{} {
+			t.Fatalf("confirmation executed effects %v, want [0 0 0]", got)
+		}
+		if _, err := serviceB.Commit(ctx, principal, approval, post); err != nil {
+			t.Fatalf("commit confirmed post through second pool: %v", err)
+		}
+		assertOnce(t, ctx, poolB, approval.Key.OperationID)
+	})
+
+	t.Run("revocation after confirmation prevents first commit", func(t *testing.T) {
+		principal, approval, post := prepare(t, ctx, grants, approvals)
+		if _, err := grants.Revoke(ctx, principal, principal.Revision); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := serviceB.Commit(ctx, principal, approval, post); !errors.Is(err, pggrant.ErrConflict) {
+			t.Fatalf("commit after revocation = %v, want grant conflict", err)
+		}
+		if got := countFor(t, ctx, poolB, approval.Key.OperationID); got != [3]int{} {
+			t.Fatalf("effects after revocation = %v, want [0 0 0]", got)
+		}
+	})
 
 	t.Run("wrong target and reduced scopes cannot use approval", func(t *testing.T) {
 		p, a, post := prepare(t, ctx, grants, approvals)
@@ -193,6 +285,28 @@ func openPool(t *testing.T, ctx context.Context, dsn string) *sql.DB {
 
 func prepare(t *testing.T, ctx context.Context, grants *pggrant.Store, approvals *pgapproval.Store) (identity.Principal, pgapproval.Approval, Post) {
 	t.Helper()
+	principal, human, approval, post := preparePending(t, ctx, grants, approvals)
+	csrf := newSessionCSRF(t)
+	page := approvalPage(t, grants, approvals, principal, human, csrf)
+	get := approvalPageRequest(t, http.MethodGet, approval.ID, "", csrf)
+	getResult := httptest.NewRecorder()
+	page.ServeHTTP(getResult, get)
+	if getResult.Code != http.StatusOK {
+		t.Fatalf("approval GET status = %d, want %d: %s", getResult.Code, http.StatusOK, getResult.Body.String())
+	}
+	digest := approvalFormValue(t, getResult.Body.String(), "digest")
+	confirm := approvalPageRequest(t, http.MethodPost, approval.ID,
+		url.Values{"csrf": {csrf.token}, "digest": {digest}, "decision": {"confirm"}}.Encode(), csrf)
+	confirmResult := httptest.NewRecorder()
+	page.ServeHTTP(confirmResult, confirm)
+	if confirmResult.Code != http.StatusOK || !strings.Contains(confirmResult.Body.String(), "Request approved.") {
+		t.Fatalf("confirmation POST status = %d, want %d: %s", confirmResult.Code, http.StatusNoContent, confirmResult.Body.String())
+	}
+	return principal, approval, post
+}
+
+func preparePending(t *testing.T, ctx context.Context, grants *pggrant.Store, approvals *pgapproval.Store) (identity.Principal, identity.Principal, pgapproval.Approval, Post) {
+	t.Helper()
 	suffix := uniqueID(t)
 	grant := pggrant.Grant{
 		Tenant: "tenant-" + suffix, Subject: "subject-" + suffix, Issuer: "issuer",
@@ -208,7 +322,11 @@ func prepare(t *testing.T, ctx context.Context, grants *pggrant.Store, approvals
 		Audience: grant.Audience, ClientID: grant.ClientID, GrantID: grant.GrantID,
 		Revision: revision, Delegated: true, Scopes: []string{"feed:write"}, ExpiresAt: grant.ExpiresAt,
 	}
-	post := Post{FeedID: "feed-" + suffix, Body: []byte(`{"body":"private post ` + suffix + `"}`)}
+	human := identity.Principal{
+		Tenant: grant.Tenant, Subject: grant.Subject, Issuer: grant.Issuer,
+		Audience: grant.Audience, ExpiresAt: time.Now().Add(time.Hour),
+	}
+	post := Post{FeedID: "feed-" + suffix, Body: []byte(`private post <script>alert("xss")</script> ` + suffix)}
 	input, err := canonicalPost(post)
 	if err != nil {
 		t.Fatalf("encode approved post: %v", err)
@@ -225,10 +343,115 @@ func prepare(t *testing.T, ctx context.Context, grants *pggrant.Store, approvals
 	if err := approvals.Prepare(ctx, approval, input); err != nil {
 		t.Fatalf("prepare approval: %v", err)
 	}
-	if err := approvals.Confirm(ctx, approval); err != nil {
-		t.Fatalf("confirm approval: %v", err)
+	return principal, human, approval, post
+}
+
+type sessionCSRF struct {
+	id    string
+	token string
+}
+
+func newSessionCSRF(t *testing.T) sessionCSRF {
+	t.Helper()
+	id := "session-" + uniqueID(t)
+	return sessionCSRF{id: id, token: "csrf-" + uniqueID(t)}
+}
+
+func approvalPage(t *testing.T, grants *pggrant.Store, approvals *pgapproval.Store, agent, human identity.Principal, csrf sessionCSRF) http.Handler {
+	t.Helper()
+	handler, err := pgapproval.NewPage(pgapproval.PageConfig{
+		Store: approvals, Origin: "https://feed.example", Application: applicationID, Audience: "feed",
+		Authenticate: func(_ context.Context, r *http.Request) (identity.Principal, error) {
+			if cookie, err := r.Cookie("session"); err != nil || cookie.Value != csrf.id {
+				return identity.Principal{}, identity.Unauthenticated().Err()
+			}
+			return human, nil
+		},
+		CheckGrant: func(ctx context.Context, p identity.Principal, approval pgapproval.Approval) error {
+			if p.Delegated || p.Subject != human.Subject || p.Tenant != human.Tenant || p.Issuer != human.Issuer ||
+				approval.Key.Subject != human.Subject || approval.Key.Tenant != human.Tenant || approval.Key.Issuer != human.Issuer ||
+				approval.Key.Method != postMethod || approval.Key.Delegation != delegation || approval.Key.Client != agent.ClientID || approval.GrantID != agent.GrantID || approval.Revision != agent.Revision {
+				return identity.Deny("").Err()
+			}
+			current, err := grants.Revision(ctx, agent)
+			if err != nil {
+				return err
+			}
+			if current != approval.Revision {
+				return identity.Deny("").Err()
+			}
+			return nil
+		},
+		IssueCSRF: func(_ context.Context, r *http.Request) (string, error) {
+			cookie, err := r.Cookie("session")
+			if err != nil || cookie.Value != csrf.id {
+				return "", identity.Unauthenticated().Err()
+			}
+			return csrf.token, nil
+		},
+		ValidateCSRF: func(_ context.Context, r *http.Request, token string) error {
+			cookie, err := r.Cookie("session")
+			if err != nil || cookie.Value != csrf.id || token != csrf.token {
+				return identity.Deny("").Err()
+			}
+			return nil
+		},
+		ProjectReview: func(_ context.Context, a pgapproval.Approval, input []byte) (pgapproval.Review, error) {
+			var reviewed struct {
+				FeedID string `json:"feed_id"`
+				Body   []byte `json:"body"`
+			}
+			if err := json.Unmarshal(input, &reviewed); err != nil || reviewed.FeedID == "" || len(reviewed.Body) == 0 {
+				return pgapproval.Review{}, errors.New("invalid canonical feed post")
+			}
+			if a.Key.Method != postMethod || !strings.HasPrefix(a.Key.OperationID, "post-") {
+				return pgapproval.Review{}, errors.New("unexpected approval operation")
+			}
+			return pgapproval.Review{Title: "Review feed post", Target: "/feeds/" + reviewed.FeedID, Summary: string(reviewed.Body)}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	return principal, approval, post
+	mux := http.NewServeMux()
+	mux.Handle("GET /approve/{id}", handler)
+	mux.Handle("POST /approve/{id}", handler)
+	return mux
+}
+
+var approvalInputPattern = regexp.MustCompile(`<input type="hidden" name="([a-z]+)" value="([^"]*)">`)
+
+func approvalFormValue(t *testing.T, page, name string) string {
+	t.Helper()
+	for _, match := range approvalInputPattern.FindAllStringSubmatch(page, -1) {
+		if match[1] == name {
+			return html.UnescapeString(match[2])
+		}
+	}
+	t.Fatalf("approval page has no hidden %q field", name)
+	return ""
+}
+
+func approvalPageRequest(t *testing.T, method, id, form string, csrf sessionCSRF) *http.Request {
+	t.Helper()
+	body := strings.NewReader(form)
+	req := httptest.NewRequest(method, "https://feed.example/approve/"+url.PathEscape(id), body)
+	req.Host = "feed.example"
+	req.AddCookie(&http.Cookie{Name: "session", Value: csrf.id})
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", "https://feed.example")
+	}
+	return req
+}
+
+func countApprovalState(t *testing.T, ctx context.Context, pool *sql.DB, approvalID, state string) int {
+	t.Helper()
+	var count int
+	if err := pool.QueryRowContext(ctx, `SELECT count(*) FROM wire_approvals WHERE id = $1 AND state = $2`, approvalID, state).Scan(&count); err != nil {
+		t.Fatalf("count approval state: %v", err)
+	}
+	return count
 }
 
 func assertOnce(t *testing.T, ctx context.Context, pool *sql.DB, postID string) {
