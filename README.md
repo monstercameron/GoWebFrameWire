@@ -139,6 +139,7 @@ Wire targets Go 1.28, currently in preview. **Use the Go standard library direct
 - [Storage and caching](ideas.md#give-applications-two-storage-apis) define record durability, revisions and cache expiry.
 - [SQL provider design](ideas.md#swappable-sql-providers) shows how MySQL, PostgreSQL and SQLite can share one application contract.
 - [Operations plan](ideas.md#structured-logs-retention-health-and-status) covers structured logs, retention, health probes and protected status.
+- [Operator runbook](docs/operations.md) covers backup and recovery, a PostgreSQL restore drill, credential rotation and incident response.
 - [Deployment defaults](ideas.md#lightweight-deployment-defaults) cover configuration, proxy trust, browser origins, rolling updates and shutdown.
 - [Test checklist](ideas.md#first-experiments) groups the proposed experiments by area.
 
