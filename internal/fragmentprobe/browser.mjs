@@ -47,7 +47,8 @@ try {
   await page.evaluate(() => document.querySelector('#stream').remove());
   await page.waitForFunction(() => !document.querySelector('#stream'));
   if (pageErrors.length !== 0) throw new Error(`browser page errors: ${pageErrors.join('; ')}`);
-  process.stdout.write(`HTMLeX 1.3.0; Chromium ${browser.version()}: 422 and multipart submitter passed; first fragment visible before ack; second appended in order; action removed to cancel pending stream.\n`);
+  await page.close();
+  process.stdout.write(`HTMLeX 1.3.0; Chromium ${browser.version()}: 422 and multipart submitter passed; first fragment visible before ack; second appended in order; page closed with stream pending.\n`);
 } finally {
   await browser.close();
 }

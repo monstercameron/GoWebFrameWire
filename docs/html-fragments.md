@@ -82,6 +82,15 @@ The enhanced endpoint selects the destination in the response. Omitting the form
 
 Run `go test -count=1 ./fragment ./htmx ./htmlex ./internal/fragmenthttp` with Go 1.28rc1 and `GOWORK=off`. The browser tests opt in separately. They start temporary loopback HTTP servers and a Go reverse proxy.
 
+### Current browser evidence
+
+| Profile | Client version | Browser and path | Verified behavior | Still unverified |
+| --- | --- | --- | --- | --- |
+| Plain form and htmx | htmx 2.0.11 | Microsoft Edge 159.0.4402.72 (Chromium 159), Go backend through `httputil.NewSingleHostReverseProxy` | Native form with JavaScript disabled returns 303; htmx targets only the 422 error region, appends one escaped row and out-of-band counter, leaves the DOM unchanged for 204, restores a full document on Back, and reports no CSP or page errors. | Gzip/browser decoding, cross-user cache isolation and duplicate events between profiles. |
+| HTMLeX | HTMLeX 1.3.0 | Microsoft Edge 159.0.4402.72 (Chromium 159), Wire handler and Go reverse proxy | Multipart submitter and opted-in 422 validation; first stream fragment is visible before the browser acknowledges it; the second arrives afterward in order; closing the page with the stream pending cancels and joins the producer. No CSP or page errors. | Native no-JavaScript fallback, compressed buffered fragments, cross-user cache isolation and duplicate events between profiles. |
+
+These fixtures prove each client profile separately. They do not certify the same authenticated feed across both enhancements. Compression and the remaining cross-profile cache checks depend on the open [C09 compression issue #36](https://github.com/monstercameron/GoWebFrameWire/issues/36); G06 remains open until that integration is available and the missing cases pass.
+
 For htmx, install `htmx.org@2.0.11` and `playwright@1.59.1` in a separate directory with npm. Provision Chromium using Playwright or set `CHROMIUM_PATH` to a compatible executable. Run from the Wire root, setting `assets` to the dependency directory.
 
 ```sh
@@ -90,8 +99,8 @@ export PLAYWRIGHT_MODULE="$assets/node_modules/playwright"
 go test -v -count=1 ./internal/htmxprobe
 ```
 
-The [htmx fixture](../internal/htmxprobe/probe_test.go) checks the asset digest before serving it. Chromium 151.0.7922.34 passed native submission with a 303, an isolated 422 error, one escaped row and counter update, 204 without a swap and a fresh document on browser Back with history snapshots disabled. The fixture also checks CSP errors and counts writes at the server.
+The [htmx fixture](../internal/htmxprobe/probe_test.go) checks the asset digest before serving it. The run above used Edge 159.0.4402.72 (Chromium 159) and passed native submission with a 303, an isolated 422 error, one escaped row and counter update, 204 without a swap and a fresh document on browser Back with history snapshots disabled. The fixture also checks CSP errors and counts writes at the server.
 
-Follow the [HTMLeX browser instructions](../internal/fragmentprobe/README.md) for the multipart and streaming checks. On the same Chromium build, HTMLeX 1.3 sent the marker and submitter, displayed a real HTTP 422 error and appended one escaped row. The first streamed update appeared before the second was released. Removing the control canceled the producer. The browser fixtures exercise presentation behavior. The protected action test above covers identity, CSRF and authorization separately. Compression, cross-user browser isolation and Widgets lifecycle checks remain open.
+Follow the [HTMLeX browser instructions](../internal/fragmentprobe/README.md) for the multipart and streaming checks. The run above used Edge 159.0.4402.72 (Chromium 159). HTMLeX 1.3 sent the marker and submitter, displayed a real HTTP 422 error and appended one escaped row. The first streamed update appeared before the second was released. Closing the page while the stream remained pending canceled the producer, which returned. The browser fixtures exercise presentation behavior. The protected action test above covers identity, CSRF and authorization separately. Compression, cross-user browser isolation and Widgets lifecycle checks remain open.
 
 See the [v1 browser checks](v1.md#html-fragment-clients) for the evidence required before advertising support.
