@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-draft.16
+
+- Apply per-route Werks SSR limits after guards with optional static shell fallback on overload. Keep ordinary failures and committed streams intact.
+- Scope private component caches by verified identity, session, authorization revision, locale and build.
+
 ## 0.1.0-draft.15
 
 - Correct SQL keyset pagination. Development callers must now set `ReaderConfig.ListAfterSQL` with placeholders for tenant, cursor values and limit. `ListSQL` handles the first page only. Reject invalid UTF-8 before serializing scope claims.
