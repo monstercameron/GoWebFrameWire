@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-draft.38
+
+- Add an opt-in PostgreSQL restore drill for approved feed writes, post-backup grant revocation, safe replay and transactional schema rollback. Document recovery, credential rotation and incident handling for operators.
+
 ## 0.1.0-draft.37
 
 - Bind Werks render queries through `Server.SSROptions` and reject RPC actions from GET, HEAD and deferred renders.
