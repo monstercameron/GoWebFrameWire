@@ -39,6 +39,10 @@ Pass [`tunnel.Config`](tunnel/tunnel_native.go) to `wire.WithTunnel` alongside `
 
 The [routed bridge](tunnel/lifecycle_native_test.go) supports HTTP/1.1 Upgrade with TLS HTTP/2 upstream. The [two-hop HTTP/2 browser test](interop/ingress/) uses a separate unary fixture. Werks v1.14.2's routed proxy still needs Extended CONNECT, [shared queue configuration and live delivery checks](https://github.com/monstercameron/GoWebFrameWerks/issues/120) before the full v1 deployment.
 
+## Host routing on main
+
+Use [`gateway.New`](docs/api.md#host-routing) on a separate listener to host multiple apps. Each host gets its own fixed origin, readiness callback and optional Werks concurrency limiter. Call `g.Shutdown(ctx)` to drain traffic, including HTTP/1.1 upgrades. HTTP/2 Extended CONNECT remains unsupported on this hop.
+
 ## Outbound calls and compression on main
 
 Use [`dependency.Do`](dependency/retry.go) only at the initiating dependency call. Its zero policy attempts the call once. Additional attempts require an explicit replay-safe operation, a deadline, a Werks retry budget and `MaxAttempts` greater than one. Use one breaker per dependency. Never stack this with retries in a client or proxy.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-draft.23
+
+- Route explicit hosts with independent Werks limits, trusted forwarding, aggregate readiness and drain. Test HTTP/1.1 upgrades and TLS HTTP/2 response trailers across real connections.
+
 ## 0.1.0-draft.22
 
 - Add the optional MCP module with stateless HTTP discovery, delegated bearer authentication, scoped tool lists and typed query projections through the active Werks binding.
