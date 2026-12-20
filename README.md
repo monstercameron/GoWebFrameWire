@@ -49,7 +49,7 @@ opts := append([]app.HandlerOption{app.WithHealthChecks("/healthz", "/readyz")},
 handler := w.Wrap(a.Handler(opts...))
 ```
 
-Serve `handler` through your HTTP server. Call `w.BeginDrain` before HTTP shutdown and `w.Shutdown` under the same fresh deadline to flush diagnostics. Use `w.Binding()` for local `rpc.Invoke`. The [integration test](integration_native_test.go) shows how to charge once when a protected route invokes the same query. The typed service still [checks each resource](ideas.md#one-policy-across-transports). Stream, form and upload registration remain in the delivery plan.
+Serve `handler` through your HTTP server. Call `w.BeginDrain` before HTTP shutdown and `w.Shutdown` under the same fresh deadline to flush diagnostics. Use `w.Binding()` for local `rpc.Invoke`. The [integration test](integration_native_test.go) shows how to charge once when a protected route invokes the same query. The typed service still [checks each resource](ideas.md#one-policy-across-transports). Register SSE streams with `wire.WithStream` and uploads with `wire.WithUpload`. Keep the canonical `/_fw/rpc/` path inside `w.Wrap` for admission before reading the body or opening a stream. For progressive forms, use `wire.WithForm` and mount `w.FormHandler(proc.Name)` at `proc.Endpoint` inside the same wrapper. The [form tests](form_native_test.go) exercise both form and JSON dispatch.
 
 Wire targets Go 1.28, currently in preview. **Use the Go standard library directly wherever possible.** Reuse Werks' existing contracts, add small helpers for gaps and keep provider-specific code behind narrow interfaces. The goal is to minimize the API Wire has to support.
 

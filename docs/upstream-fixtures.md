@@ -56,6 +56,15 @@ fixture verifies one component can render via Werks `app.RenderFragment`; it
 does not establish compatibility for the full Widgets catalogue, browser
 hydration, or protected operator pages.
 
+## Additional Wire integration evidence
+
+The table below reports the isolated contracts module. Separate Go 1.28rc1 tests exercise more of the application path.
+
+- [Binding and form tests](../form_native_test.go) reuse options after failed activation and build two independent servers concurrently. They exercise form and JSON submission, deny before multipart reads and check cleanup after a file spills to disk.
+- [Dispatch tests](../dispatch_native_test.go) count checks per batch entry, nested query and local invocation. SSR rejects direct and nested actions.
+- [Stream tests](../stream_native_test.go) check denial before headers, one quota debit, request cancellation and credential expiry. Cross-instance revocation and queued-frame discard remain open.
+- [Native gRPC tests](../interop/native/protobuf_test.go) compare all four modes over HTTP/2 and the HTTP/1.1 WebSocket tunnel with generated protobuf bindings.
+
 ## Versioned fixture plan and outcome
 
 “Tested floor” below means the lowest release actually exercised by this

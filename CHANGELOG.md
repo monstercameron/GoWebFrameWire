@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-draft.6
+
+- Added typed form, upload and SSE registration to each Wire server's Werks binding.
+- Admit protected streams and uploads once at the canonical HTTP path. Keep the request deadline bounded by credential expiry.
+- Added batch, SSR, local, multipart and form dispatch regression tests.
+- Exercised generated protobuf messages over native gRPC and the Werks tunnel in all four streaming modes.
+
 ## 0.1.0-draft.5
 
 - Added optional `fragment`, `htmx` and `htmlex` packages for Werks HTML responses.
