@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
@@ -32,6 +33,24 @@ func (a liveAuthenticator) Authenticate(_ context.Context, credential identity.C
 		Subject: "operator-1", ClientID: "console", Tenant: "tenant-1", Issuer: "issuer-1",
 		Scopes: []string{"operator:read"}, Audience: "web-app", Revision: 1, ExpiresAt: time.Now().Add(time.Hour),
 	}, identity.Allow()
+}
+
+func TestOwnerDisposalClearsBeforeReturning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(t.Context())
+		ctx = rpc.WithTransport(ctx, func(_ context.Context, _ string, _ rpc.ProcedureKind, _ rpc.Codec, _, out any) error {
+			out.(*rpc.StreamFeed).Message([]byte(`{"application_id":"feed-a"}`))
+			return nil
+		})
+		s := LiveSnapshot(ctx, "feed-a")
+		if s.Peek() == nil {
+			t.Fatal("missing initial status")
+		}
+		owner.Dispose()
+		if s.Peek() != nil {
+			t.Fatal("operator data still visible when owner disposal returned")
+		}
+	})
 }
 
 func TestLiveSnapshotUsesTypedStreamPreservesContextAndOwnerCleanup(t *testing.T) {

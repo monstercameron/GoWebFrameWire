@@ -14,13 +14,19 @@ import (
 // disposing that owner cancels the subscription.
 func LiveSnapshot(ctx context.Context, applicationID string) *rx.Signal[*operator.Snapshot] {
 	snapshot := rx.New[*operator.Snapshot](nil)
-	if ctx == nil || applicationID == "" {
+	if ctx == nil || ctx.Err() != nil || applicationID == "" {
 		return snapshot
 	}
 
 	streamCtx, cancel := context.WithCancel(ctx)
+	// Context cancellation alone schedules OnDone asynchronously. Clear the
+	// private view before returning control to a new owner or identity.
+	clearView := func() {
+		cancel()
+		snapshot.Set(nil)
+	}
 	if owner, ok := rx.OwnerFromContext(ctx); ok {
-		owner.OnCleanup(cancel)
+		owner.OnCleanup(clearView)
 	}
 
 	stream := operator.Stream(rpc.NewRegistry())
@@ -32,21 +38,18 @@ func LiveSnapshot(ctx context.Context, applicationID string) *rx.Signal[*operato
 				return
 			}
 			if next.ApplicationID != applicationID {
-				snapshot.Set(nil)
-				cancel()
+				clearView()
 				return
 			}
-			copy := next
-			snapshot.Set(&copy)
+			snapshot.Set(&next)
+			// Disposal can race the callback after the first context check.
+			if streamCtx.Err() != nil {
+				snapshot.Set(nil)
+			}
 		},
-		func(error) {
-			snapshot.Set(nil)
-			cancel()
-		},
+		func(error) { clearView() },
 		rpc.SingleAttempt(),
-		rpc.OnDone(func(rpc.StreamResult) {
-			snapshot.Set(nil)
-		}),
+		rpc.OnDone(func(rpc.StreamResult) { clearView() }),
 	)
 	return snapshot
 }
