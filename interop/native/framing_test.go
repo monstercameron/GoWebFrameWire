@@ -149,7 +149,7 @@ func TestPinnedGRPCWSFrameMalformedLengthsAndFlags(t *testing.T) {
 		t.Fatalf("got non-positive-limit decode error %v, want default limit", err)
 	}
 
-	// Werks v1.13.1's public frame codec preserves flags; it does not define or
+	// Werks v1.14.2's public frame codec preserves flags; it does not define or
 	// enforce a v1 flag policy at this layer.
 	flagged := bytes.Clone(valid)
 	flagged[5] = 0xff

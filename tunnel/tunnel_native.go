@@ -238,7 +238,14 @@ func (t delegationTransport) RoundTrip(req *http.Request) (*http.Response, error
 	if err != nil {
 		return nil, err
 	}
-	return t.base.RoundTrip(out.WithContext(child))
+	resp, err := t.base.RoundTrip(out.WithContext(child))
+	if err != nil {
+		return nil, err
+	}
+	if err := checkResponse(resp); err != nil {
+		return nil, errors.Join(err, resp.Body.Close())
+	}
+	return resp, nil
 }
 
 func (t delegationTransport) credential(ctx context.Context, p identity.Principal, method string, deadline time.Time) (token string, err error) {

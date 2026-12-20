@@ -2,7 +2,7 @@
 
 This nested module probes the native gRPC side of A03 using the application
 types from `GoWebFrameWerks/examples/06-fullstack-rpc-ssr/shared`. The pinned
-dependencies are GoWebFrameWerks v1.13.1, grpc-go v1.75.1 and protobuf v1.36.6.
+dependencies are GoWebFrameWerks v1.14.2, grpc-go v1.75.1 and protobuf v1.36.6.
 The protobuf fixture uses grpc-go's generated interop test service.
 The Go module declares Go 1.28rc1. The parent Wire module remains free of
 third-party dependencies.

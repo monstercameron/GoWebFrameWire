@@ -50,7 +50,7 @@ func WithRPCMetrics(m *rpc.MetricsRegistry) Option {
 }
 
 // measuredDispatch lets Werks finish its counters before its outer recovery
-// boundary sees a panic. v1.13.1 decrements in-flight only on normal return.
+// boundary sees a panic. v1.14.2 decrements in-flight only on normal return.
 func measuredDispatch(m *rpc.MetricsRegistry) rpc.Middleware {
 	measure := m.Middleware()
 	return func(next rpc.HandlerFunc) rpc.HandlerFunc {

@@ -35,7 +35,7 @@ Construct a [delivery guard](delivery/delivery.go) with your authoritative crede
 
 Pass [`tunnel.Config`](tunnel/tunnel_native.go) to `wire.WithTunnel` alongside `wire.WithAuthenticator`. Mount `s.Wrap` behind a host allowlist. Wire reserves `/_fw/grpc-ws`, requires a same-origin WebSocket offer, checks each registered method, and calls your delegator for a fresh service credential. Only allow application metadata the service can safely accept. Include `traceparent` to propagate a separate trace per call. Verify the delegation, tenant and resource at the upstream service. Call `s.Shutdown` with a drain deadline.
 
-The [routed bridge](tunnel/lifecycle_native_test.go) supports HTTP/1.1 Upgrade with TLS HTTP/2 upstream. The [two-hop HTTP/2 browser test](interop/ingress/) uses a separate unary fixture. Werks v1.13.1's routed proxy still needs Extended CONNECT, shared queue configuration and live delivery checks before the full v1 deployment.
+The [routed bridge](tunnel/lifecycle_native_test.go) supports HTTP/1.1 Upgrade with TLS HTTP/2 upstream. The [two-hop HTTP/2 browser test](interop/ingress/) uses a separate unary fixture. Werks v1.14.2's routed proxy still needs Extended CONNECT, [shared queue configuration and live delivery checks](https://github.com/monstercameron/GoWebFrameWerks/issues/120) before the full v1 deployment.
 
 ## Outbound calls and compression on main
 

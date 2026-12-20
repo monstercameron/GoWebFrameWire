@@ -17,7 +17,7 @@ const (
 	pressureFastMethod = "/interop.Pressure/Fast"
 )
 
-// TestGRPCWSPressureUsesCreditsAndIsolatesStreams exercises real v1.13.1
+// TestGRPCWSPressureUsesCreditsAndIsolatesStreams exercises real v1.14.2
 // tunnel dispatch and queue accounting with two calls on one WebSocket.
 func TestGRPCWSPressureUsesCreditsAndIsolatesStreams(t *testing.T) {
 	const (

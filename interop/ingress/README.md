@@ -26,7 +26,7 @@ directly from Go using the [shared message and codec](shared/echo.go).
 It also runs two text echo controls. Without the opt-in, ordinary module
 tests still check that invalid terminal statuses cannot release unary data.
 
-This serial unary adapter exists only in the fixture. Werks v1.13.1 accepts
+This serial unary adapter exists only in the fixture. Werks v1.14.2 accepts
 HTTP/1.1 Upgrade on its native server. The fixture uses public Werks frames
 and a custom binary codec to exercise HTTP/2. Production multiplexing,
 authorization and generated protobuf calls through Chromium remain open.
@@ -34,7 +34,7 @@ authorization and generated protobuf calls through Chromium remain open.
 ## Manual diagnostics
 
 Build the browser-side typed client from `interop/ingress`. It imports Werks
-v1.13.1 and uses its public `grpcws.Dial`, `NewMethod` and `UnaryMethod` APIs.
+v1.14.2 and uses its public `grpcws.Dial`, `NewMethod` and `UnaryMethod` APIs.
 The Wasm output stays outside the repository:
 
 ```powershell
