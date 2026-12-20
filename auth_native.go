@@ -232,7 +232,9 @@ func (s *Server) Protect(op identity.Operation, next http.Handler) (http.Handler
 		}
 		defer release()
 		auth, _ := ctx.Value(authenticationKey{}).(*authentication)
-		ctx = context.WithValue(ctx, admissionKey{}, &routeAdmission{op: op, auth: auth})
+		route := &routeAdmission{op: op, auth: auth}
+		defer route.used.Store(true)
+		ctx = context.WithValue(ctx, admissionKey{}, route)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 	protected := boundary.CookieProtection(admitted)

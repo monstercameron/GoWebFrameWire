@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-draft.27
+
+- Bind adapter admission to exact protected Werks declarations. Resolve confirmed PostgreSQL approvals across instances and reauthorize replay without trusting echoed input.
+
 ## 0.1.0-draft.26
 
 - Persist scoped upload intents and verified versions in PostgreSQL. Enforce expiry during completion and fence competing cleanup workers with expiring leases.
