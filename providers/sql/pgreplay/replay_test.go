@@ -6,12 +6,12 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
+	"github.com/monstercameron/GoWebFrameWire/providers/sql/internal/pgtest"
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/postgres"
 )
 
@@ -28,10 +28,7 @@ func TestSchemaAndLimits(t *testing.T) {
 }
 
 func TestPostgresReplayTransaction(t *testing.T) {
-	dsn := os.Getenv("WIRE_POSTGRES_DSN")
-	if dsn == "" {
-		t.Skip("WIRE_POSTGRES_DSN is not set")
-	}
+	dsn := pgtest.DSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	poolA, err := postgres.Open(ctx, dsn)

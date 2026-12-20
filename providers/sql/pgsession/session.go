@@ -158,12 +158,13 @@ func (s *Store[U]) Prune(ctx context.Context, limit int) (int64, error) {
 	if s == nil || s.db == nil || ctx == nil || limit < 1 || limit > 1000 {
 		return 0, errors.New("pgsession: invalid cleanup request")
 	}
-	result, err := s.db.ExecContext(ctx, `DELETE FROM wire_sessions
-		WHERE deployment_id=$1 AND expires_at <= now() AND session_hash IN (
-			SELECT session_hash FROM wire_sessions
-			WHERE deployment_id=$1 AND expires_at <= now()
-			ORDER BY expires_at,session_hash LIMIT $2 FOR UPDATE SKIP LOCKED
-		)`, s.deploymentID, limit)
+	result, err := s.db.ExecContext(ctx, `WITH expired AS MATERIALIZED (
+			SELECT deployment_id, session_hash FROM wire_sessions
+			WHERE deployment_id = $1 AND expires_at <= now()
+			ORDER BY expires_at, session_hash LIMIT $2 FOR UPDATE SKIP LOCKED
+		)
+		DELETE FROM wire_sessions AS s USING expired AS e
+		WHERE s.deployment_id = e.deployment_id AND s.session_hash = e.session_hash`, s.deploymentID, limit)
 	if err != nil {
 		return 0, err
 	}

@@ -159,8 +159,12 @@ func TestTwoPoolsShareAndRevokeWerksSession(t *testing.T) {
 	if _, err := poolA.ExecContext(ctx, "UPDATE wire_sessions SET expires_at = now() - interval '1 minute'"); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := storeB.Prune(ctx, 1); err != nil || n != 1 {
-		t.Fatalf("pruned %d, %v, want one expired session", n, err)
+	// Rotation leaves two tombstones. Each batch must select its keys once,
+	// even if PostgreSQL chooses a nested-loop join for the delete.
+	for batch, want := range []int64{1, 1, 0} {
+		if n, err := storeB.Prune(ctx, 1); err != nil || n != want {
+			t.Fatalf("batch %d pruned %d, %v, want %d expired sessions", batch, n, err, want)
+		}
 	}
 
 	closedPool, err := postgres.Open(ctx, dsn)

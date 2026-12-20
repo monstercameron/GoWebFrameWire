@@ -9,7 +9,6 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +16,7 @@ import (
 
 	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/identity"
+	"github.com/monstercameron/GoWebFrameWire/providers/sql/internal/pgtest"
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/postgres"
 )
 
@@ -88,10 +88,7 @@ func (quotaAuthenticator) Authenticate(_ context.Context, _ identity.Credential,
 }
 
 func TestPostgresQuotaTwoPoolsRolloverFailureAndWireStatuses(t *testing.T) {
-	dsn := os.Getenv("WIRE_POSTGRES_DSN")
-	if dsn == "" {
-		t.Skip("WIRE_POSTGRES_DSN is not set")
-	}
+	dsn := pgtest.DSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	dbA, err := postgres.Open(ctx, dsn)
