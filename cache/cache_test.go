@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"runtime"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -141,6 +142,84 @@ func TestWaiterCancellationIsIndependent(t *testing.T) {
 	close(finish)
 	if err := <-second; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCanceledCallerDoesNotReceiveCompletedFlight(t *testing.T) {
+	c := newTestCache(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	f := &flight[string]{done: make(chan struct{}), value: "loaded"}
+	close(f.done)
+	var key flightKey
+	got, err := c.await(ctx, key, f)
+	if !errors.Is(err, context.Canceled) || got != "" {
+		t.Fatalf("got (%q, %v), want (empty, context canceled)", got, err)
+	}
+}
+
+func TestPostInvalidationLoadDoesNotJoinOldFlight(t *testing.T) {
+	c, err := New(Limits[string]{Entries: 4, Bytes: 1024, Pending: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := Key{Scope: "tenant/user/read", Name: "post"}
+	oldStarted := make(chan struct{})
+	oldFinish := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(oldFinish) })
+	defer finish()
+	oldResult := make(chan string, 1)
+	go func() {
+		value, err := c.Load(context.Background(), key, time.Minute, func(context.Context) (string, error) {
+			close(oldStarted)
+			<-oldFinish
+			return "old", nil
+		})
+		if err != nil {
+			oldResult <- "error: " + err.Error()
+			return
+		}
+		oldResult <- value
+	}()
+	<-oldStarted
+	if err := c.Invalidate(context.Background(), key); err != nil {
+		t.Fatal(err)
+	}
+	var newCalls atomic.Int32
+	got, err := c.Load(context.Background(), key, time.Minute, func(context.Context) (string, error) {
+		newCalls.Add(1)
+		return "new", nil
+	})
+	if err != nil || got != "new" {
+		t.Fatalf("got (%q, %v), want (new, nil)", got, err)
+	}
+	finish()
+	if got := <-oldResult; got != "old" {
+		t.Fatalf("old caller got %q, want old", got)
+	}
+	if got := newCalls.Load(); got != 1 {
+		t.Fatalf("got %v new fetches, want 1", got)
+	}
+	got, hit, err := c.Lookup(context.Background(), key)
+	if err != nil || !hit || got != "new" {
+		t.Fatalf("lookup got (%q, %v, %v), want (new, true, nil)", got, hit, err)
+	}
+}
+
+func TestAbsentInvalidationsUseFixedMetadata(t *testing.T) {
+	c := newTestCache(t)
+	for i := range 10000 {
+		key := Key{Scope: "scope", Name: strconv.Itoa(i)}
+		if err := c.Invalidate(context.Background(), key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.mu.Lock()
+	entries, flights := len(c.entries), len(c.flights)
+	epochs := len(c.epochs)
+	c.mu.Unlock()
+	if entries != 0 || flights != 0 || epochs != shardCount {
+		t.Fatalf("got entries=%d flights=%d epochs=%d, want 0, 0, %d", entries, flights, epochs, shardCount)
 	}
 }
 

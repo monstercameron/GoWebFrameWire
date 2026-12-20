@@ -31,6 +31,7 @@ type Delegator func(context.Context, identity.Principal, string, time.Time) (str
 
 // Config maps full method names to HTTPS origins. MetadataKeys allows
 // application metadata through to the service. Leave it empty by default.
+// The reserved fw-build field always passes for build-aware peers.
 // Callbacks must be concurrent-safe and respect cancellation.
 type Config struct {
 	Routes       map[string]string
@@ -64,7 +65,9 @@ func New(cfg Config) (*Bridge, error) {
 		}
 		routes[method] = "https://" + u.Host
 	}
-	allowed := make(map[string]bool, len(cfg.MetadataKeys))
+	// Wasm clients automatically include their build. The service may use
+	// it for compatibility checks only, never as a credential.
+	allowed := map[string]bool{grpcws.MetadataFWBuild: true}
 	for _, key := range cfg.MetadataKeys {
 		key = strings.ToLower(key)
 		if !validMetadataKey(key) || blockedMetadataKey(key) {
@@ -117,7 +120,7 @@ func (b *Bridge) admit(authorize Authorizer, allowed map[string]bool) grpcws.Pro
 		// Werks hands admission a copy and sends the original metadata. Reject
 		// the whole OPEN when any field cannot be forwarded unchanged.
 		for key, values := range call.Metadata {
-			if !allowed[key] {
+			if !allowed[key] || key == grpcws.MetadataFWBuild && (len(values) != 1 || len(values[0]) > 128) {
 				return grpcws.NewStatus(grpcws.PermissionDenied, "metadata is not allowed")
 			}
 			for _, v := range values {
@@ -292,7 +295,7 @@ func validMetadataValue(value string) bool {
 
 func blockedMetadataKey(key string) bool {
 	switch key {
-	case "host", "forwarded", "connection", "te", "trailer", "transfer-encoding", "upgrade", "origin", "baggage", "tracestate", "authorization", "cookie", "set-cookie", "proxy-authorization", "proxy-authenticate", "x-real-ip", "x-api-key":
+	case grpcws.MetadataFWReloadRequired, "host", "forwarded", "connection", "te", "trailer", "transfer-encoding", "upgrade", "origin", "baggage", "tracestate", "authorization", "cookie", "set-cookie", "proxy-authorization", "proxy-authenticate", "x-real-ip", "x-api-key":
 		return true
 	}
 	for _, prefix := range []string{"grpc-", "content-", "sec-", "x-fw-", "x-forwarded-", "x-identity-", "x-auth-", "x-user-", "x-tenant-"} {
