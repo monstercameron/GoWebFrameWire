@@ -395,10 +395,24 @@ Wire derives app.WithCacheScope from verified identity and authorization revisio
 
 ## HTML fragments
 
-Proposed in Werks app. Render one server-owned region without a document wrapper, hydration markers, boot or persistence scripts. Preserve the supplied context, text escaping and CSS collection. Reject unsupported document-only content. Keep the existing Boost frame format unchanged.
+Werks v1.13.1 renders an isolated subtree with (*app.App).RenderFragment. Wire uses the returned HTML and CSS without document state. Package fragment negotiates the HTTP response before application code invokes an action.
 
 ```go
-func RenderFragment(ctx context.Context, node h.Node, sink *css.Sink) (string, error)
+type Variant uint8
+
+const (
+	Document Variant = iota
+	HTMX
+	HTMLeX
+)
+
+type View func(context.Context, *http.Request) (h.Node, error)
+type CSSURL func(string) (string, error)
+type Option func(*handlerConfig) error
+
+func Negotiate(header http.Header, r *http.Request) (Variant, error)
+func New(werks *app.App, document http.Handler, view View, opts ...Option) (http.Handler, error)
+func WithCSSURL(resolve CSSURL) Option
 ```
 
 The two optional Wire packages below use the same registered queries, actions and Widgets nodes as full pages. Validate enhanced paths and target IDs before writing. Keep generated selectors and response headers under application control. Use one browser runtime per region.
@@ -423,6 +437,7 @@ const (
 
 func IsRequest(r *http.Request) bool
 func IsHistoryRestore(r *http.Request) bool
+func Vary(header http.Header)
 func Action(method, path string) (h.Item, error)
 func Target(id string, swap Swap) ([]h.Item, error)
 func OutOfBand(swap Swap) (h.Item, error)
@@ -459,11 +474,13 @@ func Action(method, path string) (h.Item, error)
 func New(id string, strategy Strategy, node h.Node) (Fragment, error)
 func (f Fragment) WithStatus(status int) (Fragment, error)
 func Emit(header http.Header, signal string, delay time.Duration) error
-func Write(ctx context.Context, w http.ResponseWriter, fragments ...Fragment) error
-func Stream(ctx context.Context, w http.ResponseWriter, next func(context.Context) (Fragment, error)) error
+func IsRequest(r *http.Request) bool
+func Write(ctx context.Context, w http.ResponseWriter, renderer *app.App, fragments ...Fragment) error
+func WriteValidation(ctx context.Context, w http.ResponseWriter, renderer *app.App, fragments ...Fragment) error
+func Stream(ctx context.Context, w http.ResponseWriter, renderer *app.App, next func(context.Context) (Fragment, error)) error
 ```
 
-Write validates all fragments before committing. A field error uses HTTP 200 with fragment status 422. Authentication, access and server errors keep their HTTP status. Emit is reserved for successful responses. Stream flushes a complete fragment at a time until io.EOF, cancellation or failure. Previously flushed updates cannot be rolled back.
+Write validates all fragments before committing. Write uses HTTP 200 with fragment status 422 for older clients. WriteValidation requires every fragment to carry status 422 and returns HTTP 422 for opted-in HTMLeX 1.3 controls. Buffered and streamed responses have a 1 MiB total encoded limit. An empty stream sends 204. Authentication, access and server errors keep their HTTP status. Emit is reserved for successful responses. Stream flushes a complete fragment at a time until io.EOF, cancellation or failure. Previously flushed updates cannot be rolled back.
 
 ## Persistent records
 

@@ -23,6 +23,8 @@ Import `wire "github.com/monstercameron/GoWebFrameWire"`. The first published pr
 
 Use `@main` for the latest merged development APIs. The native server wraps `http.Handler` and supports graceful drain, protected routes, scoped identities, Werks session cookies and dependency probes. See the [server example](example_native_test.go) and [tested upstream contracts](docs/upstream-fixtures.md). These APIs can change before v1.
 
+For server-rendered pages, see [plain forms, htmx and HTMLeX](docs/html-fragments.md). The optional adapters use Werks nodes. A [tested example](fragment/submit_native_test.go) dispatches all three representations to one protected action.
+
 ## Werks integration on main
 
 Use the same application-owned query and Go types in the client and server. This example assumes one query, an authenticator, an admission check and an existing Werks router.
@@ -89,4 +91,4 @@ Start with the [Werks prerequisites and owners](docs/v1.md#a-fix-werks-first). T
 
 ## Documentation and support
 
-Run `go run -C site -tags production .` from the repo root to render [docs/api.md](docs/api.md) as static HTML. Open `site/dist/index.html`. Only the reference site needs a Go module at this stage. See [contributing](CONTRIBUTING.md), [support](SUPPORT.md), [security](SECURITY.md), [changelog](CHANGELOG.md) and the [MIT license](LICENSE).
+Run `go run -C site -tags production .` from the repo root to render [docs/api.md](docs/api.md) as static HTML. Open `site/dist/index.html`. The site builds in its own Go module. See [contributing](CONTRIBUTING.md), [support](SUPPORT.md), [security](SECURITY.md), [changelog](CHANGELOG.md) and the [MIT license](LICENSE).
