@@ -51,6 +51,12 @@ Use `trace.Wrap(s.Wrap(handler), false)` to propagate a W3C version-00 trace wit
 
 For mandatory auditing, call `audit.Before(ctx, op, sink, effect)` **after** checking resource access. It records an attempt and blocks the effect on sink failure, cancellation or credential expiry. Use the same application transaction for both writes when they must commit together. The [protected action test](telemetry_native_test.go) shows the separate audit sink and diagnostic logger.
 
+## Rendering on main
+
+Use [`render.New`](render/admission_native.go) to configure a Werks concurrency limiter for each resolved page pattern. Pass `app.WithSSRAdmission(admission)` to `app.New`. Unconfigured patterns fail closed. For pages that can start without loader data, supply a static, data-free `Shell` and wrap the page handler with `admission.Wrap`. Only a live GET rejected by that route's limiter before commitment can receive the shell. The queue timeout bounds waiting for a slot. Set loader deadlines separately.
+
+For private pages, use [`render.WithPrivateScope`](render/scope_native.go) with the verified request context, a trusted session record ID, locale and build. Propagate the returned context into rendering and call `render.SetPrivateHeaders` before writing. Keep credentials and private claims out of browser-visible state.
+
 ## SQL pagination on main
 
 Configure [`store.ReaderConfig`](store/store.go) with two ordered list statements. For example, the first page can use `WHERE tenant = ? ORDER BY id LIMIT ?`. Set `ListAfterSQL` to the same selection with `WHERE tenant = ? AND id > ? ORDER BY id LIMIT ?` and return the last ID from `AfterArgs`. Use the driver's parameter syntax. Both queries must apply the same authorization filters. The reader verifies the cursor against the tenant, principal scope, query, order and expiry before issuing continuation SQL.
