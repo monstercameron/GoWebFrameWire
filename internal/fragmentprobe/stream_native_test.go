@@ -195,6 +195,16 @@ func TestHTMLeXStreamThroughWireProxy(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	upstreamMux.HandleFunc("GET /scoped", func(w http.ResponseWriter, r *http.Request) {
+		part, err := htmlex.New("scoped-target", htmlex.Append, h.Div(h.T("scoped-ok")))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if err := htmlex.Write(r.Context(), w, &app.App{}, part); err != nil {
+			t.Error(err)
+		}
+	})
 	upstreamMux.HandleFunc("GET /incomplete", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = io.WriteString(w, `<fragment target="#incomplete(append)"><span>must-not-appear</span>`)

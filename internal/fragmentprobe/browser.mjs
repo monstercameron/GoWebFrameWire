@@ -63,6 +63,22 @@ try {
   await aliasResponse.finished();
   await page.getByText('query-ok', { exact: true }).waitFor();
 
+  await page.evaluate(async () => {
+    const { initHTMLeX } = await import('/assets/htmlex.js');
+    const scope = document.createElement('section');
+    scope.id = 'scoped-root';
+    scope.innerHTML = '<button id="scoped-action" GET="/scoped" target="#scoped-target(append)">Scoped action</button><div id="scoped-target"></div>';
+    document.body.append(scope);
+    initHTMLeX(scope);
+  });
+  const [scopedResponse] = await Promise.all([
+    page.waitForResponse(res => res.url() === baseURL + '/scoped'),
+    page.getByRole('button', { name: 'Scoped action' }).click()
+  ]);
+  await scopedResponse.finished();
+  await page.getByText('scoped-ok', { exact: true }).waitFor();
+  if (await page.locator('#scoped-root #scoped-target').textContent() !== 'scoped-ok') throw new Error('scoped initialization targeted outside its subtree');
+
   const [modesResponse] = await Promise.all([
     page.waitForResponse(res => res.url() === baseURL + '/modes'),
     page.locator('#run-modes').click()
