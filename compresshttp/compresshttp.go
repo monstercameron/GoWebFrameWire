@@ -264,28 +264,33 @@ func parseAcceptEncoding(values []string) encodingQuality {
 		for _, item := range strings.Split(header, ",") {
 			fields := strings.Split(item, ";")
 			coding := strings.ToLower(strings.TrimSpace(fields[0]))
-			if coding == "" {
+			if !validCoding(coding) {
 				continue
 			}
 			weight := 1000
 			valid := true
+			seenQ := false
 			for _, param := range fields[1:] {
 				k, v, ok := strings.Cut(strings.TrimSpace(param), "=")
-				if strings.EqualFold(strings.TrimSpace(k), "q") {
-					if !ok {
-						valid = false
-						break
-					}
-					var good bool
-					weight, good = parseQ(strings.TrimSpace(v))
-					if !good {
-						valid = false
-						break
-					}
+				if !ok || !strings.EqualFold(strings.TrimSpace(k), "q") || seenQ {
+					valid = false
+					break
+				}
+				seenQ = true
+				var good bool
+				weight, good = parseQ(strings.TrimSpace(v))
+				if !good {
+					valid = false
+					break
 				}
 			}
 			if !valid {
 				continue
+			}
+			// Duplicate entries have no defined precedence. Treat the coding as
+			// unacceptable so an ambiguous list cannot override an explicit veto.
+			if _, seen := q.values[coding]; seen || (coding == "*" && q.hasStar) {
+				weight = 0
 			}
 			if coding == "*" {
 				q.wildcard, q.hasStar = weight, true
@@ -295,6 +300,26 @@ func parseAcceptEncoding(values []string) encodingQuality {
 		}
 	}
 	return q
+}
+
+func validCoding(coding string) bool {
+	if coding == "*" {
+		return true
+	}
+	if coding == "" {
+		return false
+	}
+	for i := 0; i < len(coding); i++ {
+		c := coding[i]
+		if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' {
+			continue
+		}
+		if strings.ContainsRune("!#$%&'*+-.^_`|~", rune(c)) {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func (q encodingQuality) coding(name string) int {
@@ -324,7 +349,7 @@ func parseQ(s string) (int, bool) {
 	if s == "1" {
 		return 1000, true
 	}
-	if len(s) < 3 || s[1] != '.' || len(s) > 5 {
+	if len(s) < 2 || s[1] != '.' || len(s) > 5 {
 		return 0, false
 	}
 	whole := s[0]
@@ -332,9 +357,6 @@ func parseQ(s string) (int, bool) {
 		return 0, false
 	}
 	fraction := s[2:]
-	if len(fraction) < 1 || len(fraction) > 3 {
-		return 0, false
-	}
 	n := 0
 	for _, c := range fraction {
 		if c < '0' || c > '9' || whole == '1' && c != '0' {
