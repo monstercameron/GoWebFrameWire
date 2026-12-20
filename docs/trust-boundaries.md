@@ -9,6 +9,12 @@ proposal](mcp-ssr.md). It describes required behavior; it does not claim that
 Wire or its providers implement it. All names and URLs below use reserved
 `.test` domains and are not credentials.
 
+## HTTP boundary on main
+
+Install `wire.WithBoundary` once on an application server. List the external hosts, public origins and exact CIDRs of proxies that replace forwarding headers at ingress. An empty trust list uses the socket peer. Werks resolves the peer before Wire checks the allowed host and origin. Access records distinguish `direct`, `trusted_proxy` and `ignored_forwarding`. The public origin must pass validation before it appears in a record. Malformed forwarding chains produce a 400 with a request ID and no forwarded values. Client IP logging defaults off. If enabled, set retention and access rules for those addresses in the collector.
+
+Downstream handlers receive the resolved `Host` and a private copy of headers without `Forwarded`, `X-Forwarded-*`, `X-Real-IP`, `X-User-ID`, `X-Tenant-ID` and the user, email and groups fields of `X-Auth-Request-*`. Application-specific headers never grant authority. Keep using `app.PeerFrom` for attribution and `identity.From` for authorization. The socket's `RemoteAddr` remains intact. When using `boundary.New` as an external middleware instead, log its early rejections at the outer layer.
+
 ## Synthetic trust fixture
 
 Use these exact values in fixtures so tests can distinguish principals and

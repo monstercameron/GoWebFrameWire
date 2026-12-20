@@ -142,11 +142,25 @@ func (g *Gateway) Shutdown(ctx context.Context) error
 
 Reject in-process middleware options on gateway routes. Use a TLS ingress verified for Extended CONNECT on each hop. The gateway returns 503 for a host without healthy targets. Remain ready while another host is routable unless draining. Report per-host limits and pressure only to authorized operators.
 
-Proposed in Werks app. Install ResolvePeer outside logging, Wrap, ServeMux and the Werks handler. Give each process its own trust configuration. Resolve client address, external host and scheme once for logs, origin checks and rate limits. Ignore untrusted forwarding headers.
+Wire delegates peer resolution to Werks v1.13.1 app.ResolvePeer. Use wire.WithBoundary to validate the incoming host and public origin before authentication and routing. Integrated boundary denials get request IDs and completion logs. Use boundary.New outside Wrap for independent composition if you handle rejected requests separately. Choose one installation.
 
 ```go
-func ResolvePeer(prefixes ...netip.Prefix) func(http.Handler) http.Handler
+// Package wire
+func WithBoundary(cfg boundary.Config) Option
+
+// Package boundary
+type Config struct {
+	TrustedProxyCIDRs []string
+	Hosts             []string
+	PublicOrigins     []string
+	CORS              *CORSConfig
+	LogClientIP       bool
+}
+
+func New(cfg Config) (func(http.Handler) http.Handler, error)
 ```
+
+The validated external host becomes r.Host. RemoteAddr retains the direct socket address. Use app.PeerFrom for the resolved client and identity.From for the authenticated principal. Access logs include peer_source and external_origin after validation. LogClientIP opts into recording the resolved address. The [trusted peer tests](../peer_native_test.go) compare HTTP and RPC identity, logging and PerClient quota keys.
 
 ## Request policies
 

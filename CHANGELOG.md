@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-draft.7
+
+- Added `wire.WithBoundary` to resolve trusted peers before authentication and record rejected requests.
+- Access logs include the validated external origin and forwarding decision. Recording the resolved IP requires `LogClientIP`.
+- Boundary middleware now passes the validated host to handlers, strips forwarding and common proxy identity headers and rejects ambiguous origins. Read `app.PeerFrom` and `identity.From` for attribution.
+
 ## 0.1.0-draft.6
 
 - Added typed form, upload and SSE registration to each Wire server's Werks binding.

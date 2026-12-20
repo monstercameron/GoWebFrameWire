@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWire/internal/access"
 )
 
 var errConfig = errors.New("boundary: invalid configuration")
@@ -27,6 +28,9 @@ type Config struct {
 	Hosts             []string
 	PublicOrigins     []string
 	CORS              *CORSConfig
+	// LogClientIP opts in to the resolved client address in Wire access logs.
+	// The default records only the validated public origin and trust decision.
+	LogClientIP bool
 }
 
 // CORSConfig opts into strict credentialed CORS. Wildcard origins are not
@@ -42,12 +46,17 @@ type CORSConfig struct {
 // external origin before calling next. Invalid requests receive 400 or 403
 // without reading the request body. A supplied Origin must be listed in
 // PublicOrigins or the explicit CORS origin list; CORS is separately enabled
-// by cfg.CORS.
+// by cfg.CORS. The downstream request carries the verified external Host,
+// with forwarding and common proxy identity headers removed. Use app.PeerFrom
+// for the client address. RemoteAddr remains the direct socket endpoint.
 func New(cfg Config) (func(http.Handler) http.Handler, error) {
+	trusted := make([]netip.Prefix, 0, len(cfg.TrustedProxyCIDRs))
 	for _, raw := range cfg.TrustedProxyCIDRs {
-		if _, err := netip.ParsePrefix(raw); err != nil {
+		prefix, err := netip.ParsePrefix(raw)
+		if err != nil {
 			return nil, fmt.Errorf("%w: invalid trusted proxy CIDR", errConfig)
 		}
+		trusted = append(trusted, prefix.Masked())
 	}
 	hosts := make(map[string]struct{}, len(cfg.Hosts))
 	for _, raw := range cfg.Hosts {
@@ -104,6 +113,16 @@ func New(cfg Config) (func(http.Handler) http.Handler, error) {
 				http.Error(w, "unknown public origin", http.StatusForbidden)
 				return
 			}
+			ip := ""
+			if cfg.LogClientIP && peer.Client.IsValid() && peer.Client.Zone() == "" {
+				ip = peer.Client.String()
+			}
+			ctx := access.Resolved(r.Context(), w, peerSource(r, trusted), externalOrigin, ip)
+			r = r.WithContext(ctx)
+			if values := r.Header.Values("Origin"); len(values) > 1 || len(values) == 1 && values[0] == "" {
+				http.Error(w, "ambiguous origin", http.StatusForbidden)
+				return
+			}
 			if raw := r.Header.Get("Origin"); raw != "" {
 				origin, err := canonicalOrigin(raw)
 				if err != nil {
@@ -127,10 +146,54 @@ func New(cfg Config) (func(http.Handler) http.Handler, error) {
 				cors.preflight(w, r)
 				return
 			}
+			// Downstream authentication and RPC see only the verified peer in
+			// context. Keep the original request intact for the outer caller.
+			r.Header = r.Header.Clone()
+			for key := range r.Header {
+				lower := strings.ToLower(key)
+				switch lower {
+				case "forwarded", "x-real-ip", "x-tenant-id", "x-user-id", "x-auth-request-user", "x-auth-request-email", "x-auth-request-groups":
+					delete(r.Header, key)
+				default:
+					if strings.HasPrefix(lower, "x-forwarded-") {
+						delete(r.Header, key)
+					}
+				}
+			}
+			r.Host = peer.Host
 			next.ServeHTTP(w, r)
 		}))
 		return resolved
 	}, nil
+}
+
+// peerSource classifies the direct hop only. Werks owns resolution of the
+// forwarded chain and the external host, scheme and address.
+func peerSource(r *http.Request, trusted []netip.Prefix) string {
+	forwarded := false
+	for _, name := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"} {
+		if len(r.Header.Values(name)) != 0 {
+			forwarded = true
+			break
+		}
+	}
+	if !forwarded {
+		return "direct"
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return "ignored_forwarding"
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return "ignored_forwarding"
+	}
+	for _, prefix := range trusted {
+		if prefix.Contains(addr.Unmap()) {
+			return "trusted_proxy"
+		}
+	}
+	return "ignored_forwarding"
 }
 
 type corsPolicy struct {
