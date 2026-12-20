@@ -25,6 +25,12 @@ Use `@main` for the latest merged development APIs. The native server wraps `htt
 
 For server-rendered pages, see [plain forms, htmx and HTMLeX](docs/html-fragments.md). The optional adapters use Werks nodes. A [tested example](fragment/submit_native_test.go) dispatches all three representations to one protected action.
 
+## Outbound calls and compression on main
+
+Use [`dependency.Do`](dependency/retry.go) only at the initiating dependency call. Its zero policy attempts the call once. Additional attempts require an explicit replay-safe operation, a deadline, a Werks retry budget and `MaxAttempts` greater than one. Use one breaker per dependency. Never stack this with retries in a client or proxy.
+
+[`compresshttp.File`](compresshttp/compresshttp.go) selects precompressed static assets. Mount `compresshttp.DecodeRequest` on routes accepting bounded gzip input. Streaming responses keep their own flush behavior.
+
 ## Tracing and audit on main
 
 Use `trace.Wrap(s.Wrap(handler), false)` to propagate a W3C version-00 trace with local sampling disabled. The outer wrapper replaces inbound trace headers and removes baggage and vendor state. Read `rpc.TraceFromContext(ctx)` in handlers. Each RPC invocation gets its own span ID. Use `trace.InjectHTTP(ctx, req.Header)` and attach the returned context to an outbound request. The caller owns exporting spans and metrics.

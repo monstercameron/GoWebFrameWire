@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-draft.10
+
+- Added `dependency.Do` for explicit outbound retries with a shared deadline, Werks budget, optional breaker and jitter. Calls make one attempt by default.
+- Tightened static asset encoding negotiation and exercised SSE delivery through a live reverse proxy.
+- Exercised slow and fast streams sharing one WebSocket, application queue rejection and credit recovery on reset, cancellation and disconnect.
+
 ## 0.1.0-draft.9
 
 - Added synchronous `audit.Before` acknowledgements with verified actor IDs and a safe 503 on provider failure.

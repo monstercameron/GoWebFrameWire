@@ -3,11 +3,15 @@
 package compresshttp
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -150,6 +154,88 @@ func TestFileNotAcceptableAndNoTransform(t *testing.T) {
 	h.ServeHTTP(noTransformRec, noTransform)
 	if got := noTransformRec.Header().Get("Content-Encoding"); got != "" {
 		t.Errorf("no-transform encoding got %q, want identity", got)
+	}
+}
+
+func TestAcceptEncodingRejectsAmbiguousAndMalformedEntries(t *testing.T) {
+	tests := []struct {
+		name   string
+		header string
+		coding string
+		wantQ  int
+	}{
+		{name: "duplicate coding vetoes", header: "gzip;q=0, gzip;q=1", coding: "gzip", wantQ: 0},
+		{name: "duplicate q parameter is invalid", header: "gzip;q=1;q=0", coding: "gzip", wantQ: 0},
+		{name: "unsupported parameter is invalid", header: "gzip;level=9", coding: "gzip", wantQ: 0},
+		{name: "invalid coding token is ignored", header: "gzip/deflate;q=1", coding: "gzip", wantQ: 0},
+		{name: "later duplicate wildcard vetoes", header: "*;q=1, *;q=0", coding: "zstd", wantQ: 0},
+		{name: "empty fraction", header: "gzip;q=1.", coding: "gzip", wantQ: 1000},
+		{name: "valid coding token", header: "x_custom+codec;q=0.4", coding: "x_custom+codec", wantQ: 400},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := parseAcceptEncoding([]string{tc.header}).coding(tc.coding)
+			if got != tc.wantQ {
+				t.Errorf("quality got %d, want %d", got, tc.wantQ)
+			}
+		})
+	}
+}
+
+func TestDecodeRequestPreservesStreamingThroughReverseProxy(t *testing.T) {
+	release := make(chan struct{})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	upstream := httptest.NewServer(DecodeRequest(64, 64)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Accept") != "text/event-stream" {
+			http.Error(w, "missing event-stream accept", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		if _, err := io.WriteString(w, "data: first\n\n"); err != nil {
+			return
+		}
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			return
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	})))
+	t.Cleanup(func() {
+		upstream.Close()
+	})
+	target, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httptest.NewServer(httputil.NewSingleHostReverseProxy(target))
+	t.Cleanup(proxy.Close)
+	defer close(release)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, proxy.URL+"/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err := proxy.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status got %d, want %d", resp.StatusCode, http.StatusOK)
+	}
+	if resp.Header.Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("Content-Type got %q, want text/event-stream", resp.Header.Get("Content-Type"))
+	}
+	line, err := bufio.NewReader(resp.Body).ReadString('\n')
+	if err != nil {
+		t.Fatalf("read first streamed line: %v", err)
+	}
+	if line != "data: first\n" {
+		t.Errorf("first streamed line got %q, want %q", line, "data: first\n")
 	}
 }
 
