@@ -61,6 +61,11 @@ func TestInvokeUsesServerAuthority(t *testing.T) {
 				if _, err := wiretest.Invoke(ctx, s, caller, query, 0); !errors.Is(err, context.Canceled) {
 					t.Errorf("canceled call got %v", err)
 				}
+				deadlineCtx, cancelDeadline := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+				defer cancelDeadline()
+				if _, err := wiretest.Invoke(deadlineCtx, s, caller, query, 0); !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("expired deadline call got %v", err)
+				}
 				foreign := rpc.Query[int, int](rpc.NewRegistry(), "feed.foreign")
 				if _, err := wiretest.Invoke(t.Context(), s, caller, foreign, 0); err == nil {
 					t.Error("foreign procedure accepted")
