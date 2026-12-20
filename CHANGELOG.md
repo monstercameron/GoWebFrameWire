@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-draft.18
+
+- Share revocable Werks sessions, fixed-window quotas and transaction-bound operation replay across PostgreSQL-backed replicas. Keep table creation explicit.
+
 ## 0.1.0-draft.17
 
 - Add optional PostgreSQL, MySQL and file-backed SQLite adapters and a tenant-scoped reference feed with revision checks.
