@@ -18,13 +18,26 @@ import (
 
 // Config describes one ordinary application socket endpoint. Protocols are
 // negotiated exactly from the offered list; compression is always disabled.
+// SessionValid must be a bounded app-owned revocation lookup that honors ctx.
 // Handler owns application messages and must honor ctx cancellation.
 type Config struct {
 	Protocols       []string
 	MaxMessageBytes int64
 	MaxConnections  int64
+	SessionValid    func(context.Context, *http.Request) bool
+	SessionInterval time.Duration
 	PrincipalExpiry func(*http.Request) (time.Time, bool)
-	Handler         func(context.Context, *websocket.Conn)
+	Handler         func(context.Context, Conn)
+}
+
+// Conn is the message-level WebSocket contract shared by Upgrade and
+// Extended CONNECT connections.
+type Conn interface {
+	Read(context.Context) (websocket.MessageType, []byte, error)
+	Write(context.Context, websocket.MessageType, []byte) error
+	Close(websocket.StatusCode, string) error
+	CloseNow() error
+	Subprotocol() string
 }
 
 // Handler validates a socket configuration and returns an HTTP/1.1 Upgrade
@@ -33,8 +46,8 @@ type Config struct {
 // counts against MaxConnections until it returns; handlers should read from
 // the connection so peer disconnects release their slot promptly.
 func Handler(config Config) (http.Handler, error) {
-	if config.Handler == nil || config.PrincipalExpiry == nil || config.MaxMessageBytes <= 0 || config.MaxConnections <= 0 || len(config.Protocols) == 0 {
-		return nil, errors.New("socket: identity callback, handler, message and connection limits, and protocols are required")
+	if config.Handler == nil || config.PrincipalExpiry == nil || config.SessionValid == nil || config.SessionInterval <= 0 || config.MaxMessageBytes <= 0 || config.MaxConnections <= 0 || len(config.Protocols) == 0 {
+		return nil, errors.New("socket: identity and session checks, handler, limits, and protocols are required")
 	}
 	protocols := make(map[string]struct{}, len(config.Protocols))
 	for _, protocol := range config.Protocols {
@@ -74,24 +87,71 @@ func Handler(config Config) (http.Handler, error) {
 			http.Error(w, "unsupported subprotocol", http.StatusBadRequest)
 			return
 		}
+		if !config.SessionValid(r.Context(), r) {
+			http.Error(w, "session revoked", http.StatusUnauthorized)
+			return
+		}
 		if active.Add(1) > config.MaxConnections {
 			active.Add(-1)
 			http.Error(w, "application socket capacity reached", http.StatusServiceUnavailable)
 			return
 		}
 		defer active.Add(-1)
-		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{selected}, CompressionMode: websocket.CompressionDisabled})
-		if err != nil {
-			return
+		var conn Conn
+		if r.Method == http.MethodConnect && r.ProtoMajor == 2 && extendedProtocol(r) == "websocket" {
+			h2conn, err := acceptExtended(w, r, selected, config.MaxMessageBytes)
+			if err != nil {
+				return
+			}
+			conn = h2conn
+		} else {
+			if r.Method != http.MethodGet {
+				http.Error(w, "HTTP/1.1 WebSocket Upgrade required", http.StatusBadRequest)
+				return
+			}
+			h1conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{selected}, CompressionMode: websocket.CompressionDisabled})
+			if err != nil {
+				return
+			}
+			h1conn.SetReadLimit(config.MaxMessageBytes)
+			conn = h1conn
 		}
-		conn.SetReadLimit(config.MaxMessageBytes)
 		ctx, cancel := context.WithDeadline(r.Context(), expiresAt)
+		monitorDone := make(chan struct{})
+		go monitorSession(ctx, cancel, config, r, conn, monitorDone)
 		defer func() {
 			cancel()
+			<-monitorDone
 			_ = conn.Close(websocket.StatusNormalClosure, "")
 		}()
 		config.Handler(ctx, conn)
 	}), nil
+}
+
+func monitorSession(ctx context.Context, cancel context.CancelFunc, config Config, r *http.Request, conn Conn, done chan<- struct{}) {
+	defer close(done)
+	ticker := time.NewTicker(config.SessionInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			_ = conn.CloseNow()
+			return
+		case <-ticker.C:
+			if !config.SessionValid(ctx, r) {
+				_ = conn.CloseNow()
+				cancel()
+				return
+			}
+		}
+	}
+}
+
+func extendedProtocol(r *http.Request) string {
+	if protocol := r.Header.Get(":protocol"); protocol != "" {
+		return protocol
+	}
+	return r.Header.Get("Protocol")
 }
 
 func sameOrigin(r *http.Request) bool {
