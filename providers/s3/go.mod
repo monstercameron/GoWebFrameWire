@@ -4,7 +4,7 @@ go 1.28rc1
 
 require (
 	github.com/minio/minio-go/v7 v7.0.95
-	github.com/monstercameron/GoWebFrameWire v0.2.1-0.20261221034312-d0afb0ac7020
+	github.com/monstercameron/GoWebFrameWire v0.2.1-0.20261221034511-7efa320afd12
 )
 
 require (

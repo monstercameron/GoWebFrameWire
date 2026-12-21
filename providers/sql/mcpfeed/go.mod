@@ -5,9 +5,9 @@ go 1.28rc1
 require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/monstercameron/GoWebFrameWerks v1.18.0
-	github.com/monstercameron/GoWebFrameWire v0.2.1-0.20261221034312-d0afb0ac7020
-	github.com/monstercameron/GoWebFrameWire/mcp v0.2.1-0.20261221034312-d0afb0ac7020
-	github.com/monstercameron/GoWebFrameWire/providers/sql v0.2.1-0.20261221034312-d0afb0ac7020
+	github.com/monstercameron/GoWebFrameWire v0.2.1-0.20261221034511-7efa320afd12
+	github.com/monstercameron/GoWebFrameWire/mcp v0.2.1-0.20261221034511-7efa320afd12
+	github.com/monstercameron/GoWebFrameWire/providers/sql v0.2.1-0.20261221034511-7efa320afd12
 )
 
 require (
