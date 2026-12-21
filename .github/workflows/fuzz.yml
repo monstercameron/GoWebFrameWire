@@ -35,15 +35,15 @@ jobs:
             echo "Fuzzing $dir $target"
             (cd "$dir" && go test -run='^$' -fuzz="^${target}$" -fuzztime=15s -parallel=1 .)
           done <<'EOF'
-          config FuzzDecode
-          config FuzzParseSecretRef
-          store FuzzVerifyCursor
-          compresshttp FuzzParseAcceptEncoding
-          compresshttp FuzzDecodeRequestExclusions
-          boundary FuzzCanonicalOrigin
-          gateway FuzzGatewayHost
-          trace FuzzExtract
-          internal/check FuzzParseModuleDirectives
+          . FuzzDecode
+          . FuzzParseSecretRef
+          . FuzzVerifyCursor
+          . FuzzParseAcceptEncoding
+          . FuzzDecodeRequestExclusions
+          . FuzzCanonicalOrigin
+          . FuzzGatewayHost
+          . FuzzExtract
+          . FuzzParseModuleDirectives
           mcp FuzzParseApprovalPageBase
           mcp FuzzCanonicalEndpoint
           internal/fwbridge FuzzDecodeSnapshot
