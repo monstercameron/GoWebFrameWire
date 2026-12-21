@@ -115,6 +115,18 @@ func TestBrowserConsole(t *testing.T) {
 		attempts.Add(1)
 		live.ServeHTTP(w, r)
 	})
+	var draftAttempts atomic.Int64
+	mux.HandleFunc("POST /_fw/rpc/"+DraftStream.Name(), func(w http.ResponseWriter, _ *http.Request) {
+		draftAttempts.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		if _, err := w.Write([]byte("id: 1\ndata: {\"preview\":\"first chunk\"}\n\n")); err != nil {
+			t.Error(err)
+			return
+		}
+		w.(http.Flusher).Flush()
+		// End without the terminal event so the Wasm reader reports truncation.
+	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	node := exec.CommandContext(ctx, "node", "browser_probe.cjs", srv.URL)
@@ -123,7 +135,7 @@ func TestBrowserConsole(t *testing.T) {
 	} else {
 		t.Logf("%s", out)
 	}
-	if !revoked.Load() || attempts.Load() != 1 {
-		t.Fatalf("revoked %v, attempts %d, want true and 1", revoked.Load(), attempts.Load())
+	if !revoked.Load() || attempts.Load() != 1 || draftAttempts.Load() != 1 {
+		t.Fatalf("revoked %v, operator attempts %d, draft attempts %d, want true, one and one", revoked.Load(), attempts.Load(), draftAttempts.Load())
 	}
 }
