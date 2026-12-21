@@ -24,7 +24,7 @@ Keep a previous-client fixture. An already downloaded Wasm binary may use yester
 | Native gRPC | Ingress routes HTTP/2 `application/grpc` directly to the same service as the bridge. Preserve trailers and cancellation. | v1 |
 | HTTP/1.1 and HTTP/2 | Serve or proxy normal requests, SSR, Wasm, typed HTTP RPC, SSE and uploads. Use TLS with ALPN in production. | Hosting baseline |
 | Agent at `/mcp` | Use [Streamable HTTP in the app](docs/mcp-ssr.md#production-mcp) for opted-in queries and confirmed actions. Validate mirrored headers against the request and enforce delegated access in the app. | Required for the v1 demo |
-| Ordinary WebSockets | Prefer Extended CONNECT and retain HTTP/1.1 Upgrade for fallback on separate configured routes. Preserve the negotiated subprotocol. | Hosting baseline |
+| Ordinary WebSockets | Use `socket.Handler` on a separate authenticated route with its own allowed subprotocol and limits. HTTP/1.1 Upgrade is implemented; RFC 8441 Extended CONNECT remains unimplemented. Preserve the negotiated subprotocol. | Optional profile; HTTP/2 pending |
 | Browser without WebSockets | Use Werks HTTP RPC for unary calls and SSE for server streams where explicitly bound. | v1 fallback. gRPC-Web later. |
 | HTTP/3 | The public ingress can terminate QUIC for pages and assets. Keep HTTP/2 and HTTP/1.1 available. | Later |
 | WebRTC | Exchange authenticated offers, answers and ICE candidates over the tunnel. Test STUN and short-lived TURN credentials separately. | Later |
