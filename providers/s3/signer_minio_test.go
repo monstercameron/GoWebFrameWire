@@ -107,9 +107,9 @@ func TestMinIOVersionPinnedUpload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	put := func(body []byte, contentType string) *http.Response {
+	put := func(target *url.URL, body []byte, contentType string) *http.Response {
 		t.Helper()
-		req, err := http.NewRequestWithContext(ctx, http.MethodPut, upload.URL.String(), strings.NewReader(string(body)))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPut, target.String(), strings.NewReader(string(body)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -117,21 +117,34 @@ func TestMinIOVersionPinnedUpload(t *testing.T) {
 		req.Header.Set("If-None-Match", "*")
 		resp, err := dataClient.Do(req)
 		if err != nil {
-			t.Fatalf("signed PUT: %v; MinIO log: %s", err, serverOutput.String())
+			t.Fatalf("signed PUT request failed; MinIO log: %s", serverOutput.String())
 		}
 		return resp
 	}
-	resp := put(payload, mediaType)
+	resp := put(upload.URL, payload, mediaType)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 		t.Fatalf("signed PUT status = %d", resp.StatusCode)
 	}
-	repeated := put(payload, mediaType)
+	repeated := put(upload.URL, payload, mediaType)
 	repeated.Body.Close()
 	if repeated.StatusCode != http.StatusPreconditionFailed {
 		t.Fatalf("repeated create-only PUT status = %d, want %d", repeated.StatusCode, http.StatusPreconditionFailed)
 	}
-	wrongLength := put(append(append([]byte(nil), payload...), '!'), mediaType)
+	wrongTypeUpload, err := signer.SignUpload(ctx, "stage/wrong-type", int64(len(payload)), mediaType, time.Now().Add(2*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	badType := put(wrongTypeUpload.URL, payload, "application/json")
+	badType.Body.Close()
+	if badType.StatusCode < 400 {
+		t.Fatalf("wrong signed type status = %d, want rejection", badType.StatusCode)
+	}
+	wrongLengthUpload, err := signer.SignUpload(ctx, "stage/wrong-length", int64(len(payload)), mediaType, time.Now().Add(2*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongLength := put(wrongLengthUpload.URL, append(append([]byte(nil), payload...), '!'), mediaType)
 	wrongLength.Body.Close()
 	if wrongLength.StatusCode < 400 {
 		t.Fatalf("wrong signed length status = %d, want rejection", wrongLength.StatusCode)
@@ -142,11 +155,6 @@ func TestMinIOVersionPinnedUpload(t *testing.T) {
 	}
 	if verified.Size != int64(len(payload)) || verified.MediaType != mediaType || verified.Version == "" {
 		t.Fatalf("verified upload = %+v", verified)
-	}
-	bad := put([]byte("version-one-body"), "application/json")
-	bad.Body.Close()
-	if bad.StatusCode < 400 {
-		t.Fatalf("wrong signed type status = %d, want rejection", bad.StatusCode)
 	}
 	if _, err := client.PutObject(ctx, bucket, "stage/item", strings.NewReader("replacement"), int64(len("replacement")), minio.PutObjectOptions{ContentType: mediaType}); err != nil {
 		t.Fatal(err)
