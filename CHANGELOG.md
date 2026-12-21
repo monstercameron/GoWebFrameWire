@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-draft.40
+
+- Add `pgcache.Cache.Run`, which polls every invalidation stream on a fixed interval so a replica with no live subscriber is stale for at most one interval plus a catch-up. Verify that bound on two PostgreSQL replicas, and verify single-use tool approvals across two pools.
+
 ## 0.1.0-draft.39
 
 - Verify SQLite feed persistence across pool restarts, both MySQL affected-row modes and safe RPC responses for duplicate writes on every SQL provider.
