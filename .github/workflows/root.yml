@@ -326,7 +326,7 @@ jobs:
           WIRE_CONSOLE_BROWSER: '1'
           GOWORK: 'off'
           GOTOOLCHAIN: go1.28rc1
-        run: go -C examples/console test -count=1 -timeout=120s -run '^TestBrowserConsole$' -v .
+        run: go -C wire/examples/console test -count=1 -timeout=120s -run '^TestBrowserConsole$' -v .
       - uses: actions/upload-artifact@v4
         with:
           name: generated-feed-version-tuple
