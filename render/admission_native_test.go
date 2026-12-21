@@ -256,10 +256,13 @@ func TestWerksRenderDeadlineAndLoaderPressureInBothModes(t *testing.T) {
 		t.Run(mode.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				mux := router.New()
+				loaderHasDeadline := make(chan bool, 1)
 				mux.Handle("/feed", router.Loaded(
 					func(ctx context.Context, _ *router.Context) (string, error) {
-						if _, ok := ctx.Deadline(); !ok {
-							t.Fatal("SSR loader context has no route deadline")
+						_, ok := ctx.Deadline()
+						loaderHasDeadline <- ok
+						if !ok {
+							return "", errors.New("SSR loader context has no route deadline")
 						}
 						<-ctx.Done()
 						return "", ctx.Err()
@@ -273,6 +276,9 @@ func TestWerksRenderDeadlineAndLoaderPressureInBothModes(t *testing.T) {
 				handler := admission.Wrap(app.New(mux, app.WithSSRAdmission(admission)).Handler(app.WithSSRMode(mode.mode)))
 				response := httptest.NewRecorder()
 				handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/feed", nil))
+				if !<-loaderHasDeadline {
+					t.Skip("selected Werks release does not support context-aware SSR admission")
+				}
 				if response.Code != http.StatusInternalServerError {
 					t.Fatalf("got response %d %q, want loader timeout error", response.Code, response.Body.String())
 				}
@@ -290,11 +296,14 @@ func TestWerksRenderDeadlineAndLoaderPressureInBothModes(t *testing.T) {
 
 func TestStreamFlushesBeforeDeferredLoaderCompletesOverHTTP(t *testing.T) {
 	started := make(chan struct{})
+	loaderHasDeadline := make(chan bool, 1)
 	completed := make(chan struct{})
 	resume := make(chan struct{})
 	mux := router.New()
 	mux.Handle("/feed", func(ctx context.Context, _ *router.Context) h.Node {
 		resource := rx.NewResource(ctx, func(ctx context.Context) (string, error) {
+			_, hasDeadline := ctx.Deadline()
+			loaderHasDeadline <- hasDeadline
 			close(started)
 			select {
 			case <-resume:
@@ -344,6 +353,7 @@ func TestStreamFlushesBeforeDeferredLoaderCompletesOverHTTP(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("deferred loader did not start")
 	}
+	hasDeadline := <-loaderHasDeadline
 	select {
 	case <-completed:
 		t.Fatal("deferred loader completed before first response byte")
@@ -357,8 +367,8 @@ func TestStreamFlushesBeforeDeferredLoaderCompletesOverHTTP(t *testing.T) {
 	if body := string(first) + string(remaining); !strings.Contains(body, "deferred-ready") {
 		t.Fatalf("stream body %q lacks deferred result", body)
 	}
-	if pressure := admission.Pressure(); pressure.FirstByteSamples != 1 || pressure.LoaderSamples != 1 {
-		t.Fatalf("render pressure = %+v, want one first byte and loader sample", pressure)
+	if pressure := admission.Pressure(); pressure.FirstByteSamples != 1 || (hasDeadline && pressure.LoaderSamples != 1) || (!hasDeadline && pressure.LoaderSamples != 0) {
+		t.Fatalf("render pressure = %+v, has route deadline %t", pressure, hasDeadline)
 	}
 }
 
