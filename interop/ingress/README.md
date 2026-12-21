@@ -155,13 +155,14 @@ bridge hop or prove trailers, half-close, cancellation, server-first delivery
 and drain over each production ingress path. Run this matrix again when the
 bridge exposes Extended CONNECT and a deployment ingress is selected.
 
-Wire's `tunnel` tests exercise the real `grpcws` client against a TLS HTTP/2
-service, including an allowed and denied method on one socket, no dial for
+Wire's `tunnel` tests exercise the real `grpcws` client against TLS HTTP/2
+services, including an allowed and denied method on one socket, no dial for
 denied and unregistered calls, caller credential rejection, delegation,
-cancellation and drain. They do not implement the application service's
-object ownership or shared quota policy. The service must enforce those rules
-for native direct calls and tunneled calls; this fixture cannot show that a
-real app shares those checks or charges quota once.
+cancellation and drain. `tunnel/reference_service_native_test.go` also sends
+direct native HTTP/2 gRPC and tunneled calls through one reference service
+handler that rechecks tenant ownership and deadline and shares a quota counter.
+This proves the bridge preserves the needed service inputs in the fixture; it
+does not establish that a particular application uses the same policy.
 
 The typed run uses the same Chromium and Playwright versions above. Chromium
 reported `grpc-ws.v1` open, sent OPEN, DATA and HALF_CLOSE for stream 1, then
