@@ -81,6 +81,79 @@ func TestWithPrivateScopeIsolatesWerksAppRenders(t *testing.T) {
 	}
 }
 
+func TestPrivateScopeIsolatesBufferedAndStreamedHTTPRenders(t *testing.T) {
+	componentCache := app.NewComponentCache(8)
+	mux := router.New()
+	mux.Handle("/private", func(ctx context.Context, _ *router.Context) h.Node {
+		principal, ok := identity.From(ctx)
+		if !ok {
+			return h.P(h.T("anonymous"))
+		}
+		return app.CacheComponent(ctx, "profile", func(context.Context) h.Node {
+			return h.P(h.T(principal.Subject + "-profile"))
+		})
+	})
+
+	for _, mode := range []struct {
+		name string
+		mode app.SSRMode
+	}{{name: "buffered", mode: app.SSRBuffered}, {name: "streamed", mode: app.SSRStream}} {
+		t.Run(mode.name, func(t *testing.T) {
+			page := app.New(mux).Handler(app.WithSSRMode(mode.mode))
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				principal, _ := identity.From(r.Context())
+				ctx := app.WithComponentCache(r.Context(), componentCache)
+				ctx = authctx.With(ctx, principal)
+				ctx, err := WithPrivateScope(ctx, "session-"+principal.Subject, "en-US", "build-a")
+				if err != nil {
+					http.Error(w, "private scope unavailable", http.StatusInternalServerError)
+					return
+				}
+				page.ServeHTTP(privateHeaderWriter{ResponseWriter: w}, r.WithContext(ctx))
+			})
+
+			for _, subject := range []string{"user-alice", "user-bob", "user-alice"} {
+				principal := identity.Principal{
+					Subject: subject, Tenant: "tenant-north", Issuer: "https://issuer.example",
+					Scopes: []string{"profile:read"}, Revision: 3, ExpiresAt: time.Now().Add(time.Minute),
+				}
+				request := httptest.NewRequest(http.MethodGet, "/private", nil)
+				request = request.WithContext(authctx.With(request.Context(), principal))
+				response := httptest.NewRecorder()
+				handler.ServeHTTP(response, request)
+				if response.Code != http.StatusOK {
+					t.Fatalf("subject %q got status %d body %q", subject, response.Code, response.Body.String())
+				}
+				if !strings.Contains(response.Body.String(), subject+"-profile") {
+					t.Errorf("subject %q body lacks its profile: %q", subject, response.Body.String())
+				}
+				other := "user-bob-profile"
+				if subject == "user-bob" {
+					other = "user-alice-profile"
+				}
+				if strings.Contains(response.Body.String(), other) {
+					t.Errorf("subject %q received another user's cached profile: %q", subject, response.Body.String())
+				}
+				if got := response.Header().Get("Cache-Control"); got != "private, no-store" {
+					t.Errorf("Cache-Control = %q, want private, no-store", got)
+				}
+			}
+		})
+	}
+}
+
+type privateHeaderWriter struct{ http.ResponseWriter }
+
+func (w privateHeaderWriter) WriteHeader(status int) {
+	SetPrivateHeaders(w.Header())
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w privateHeaderWriter) Write(body []byte) (int, error) {
+	SetPrivateHeaders(w.Header())
+	return w.ResponseWriter.Write(body)
+}
+
 func TestWithPrivateScopeSeparatesEveryRenderDimension(t *testing.T) {
 	base := identity.Principal{
 		Subject: "user-alice", Tenant: "tenant-north", Issuer: "issuer-a",

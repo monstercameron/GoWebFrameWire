@@ -134,31 +134,37 @@ func TestWerksSSRAdmissionRunsAfterGuardAndFallbackIsOptIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := a.Wrap(app.New(mux, app.WithSSRAdmission(a)).Handler(app.WithSSRMode(app.SSRBuffered)))
-
 	allow.Store(true)
-	res, err := a.Acquire(context.Background(), "/feed")
-	if err != nil {
-		t.Fatal(err)
+	for _, mode := range []struct {
+		name string
+		mode app.SSRMode
+	}{{name: "buffered", mode: app.SSRBuffered}, {name: "streamed", mode: app.SSRStream}} {
+		t.Run(mode.name, func(t *testing.T) {
+			handler := a.Wrap(app.New(mux, app.WithSSRAdmission(a)).Handler(app.WithSSRMode(mode.mode)))
+			res, err := a.Acquire(context.Background(), "/feed")
+			if err != nil {
+				t.Fatal(err)
+			}
+			fallback := httptest.NewRecorder()
+			handler.ServeHTTP(fallback, httptest.NewRequest(http.MethodGet, "/feed", nil))
+			if fallback.Code != http.StatusOK || fallback.Body.String() != "<!doctype html><title>feed shell</title>" {
+				t.Fatalf("got fallback %d %q headers %v, want safe shell", fallback.Code, fallback.Body.String(), fallback.Header())
+			}
+			if fallback.Header().Get("Cache-Control") != "private, no-store" || fallback.Header().Get("Content-Type") != "text/html; charset=utf-8" || fallback.Header().Get("Retry-After") != "" {
+				t.Fatalf("got fallback headers %v", fallback.Header())
+			}
+			res()
+		})
 	}
-	fallback := httptest.NewRecorder()
-	handler.ServeHTTP(fallback, httptest.NewRequest(http.MethodGet, "/feed", nil))
-	if fallback.Code != http.StatusOK || fallback.Body.String() != "<!doctype html><title>feed shell</title>" {
-		t.Fatalf("got fallback %d %q headers %v, want safe shell", fallback.Code, fallback.Body.String(), fallback.Header())
-	}
-	if fallback.Header().Get("Cache-Control") != "private, no-store" || fallback.Header().Get("Content-Type") != "text/html; charset=utf-8" || fallback.Header().Get("Retry-After") != "" {
-		t.Fatalf("got fallback headers %v", fallback.Header())
-	}
-	res()
 
 	allow.Store(false)
 	denied := httptest.NewRecorder()
-	handler.ServeHTTP(denied, httptest.NewRequest(http.MethodGet, "/feed", nil))
+	a.Wrap(app.New(mux, app.WithSSRAdmission(a)).Handler(app.WithSSRMode(app.SSRStream))).ServeHTTP(denied, httptest.NewRequest(http.MethodGet, "/feed", nil))
 	if denied.Code == http.StatusOK || denied.Body.String() == "<!doctype html><title>feed shell</title>" {
 		t.Fatalf("guard denial became shell: status %d body %q", denied.Code, denied.Body.String())
 	}
-	if got := guards.Load(); got != 2 {
-		t.Fatalf("got %d guard calls, want 2", got)
+	if got := guards.Load(); got != 3 {
+		t.Fatalf("got %d guard calls, want 3", got)
 	}
 }
 
