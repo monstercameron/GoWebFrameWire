@@ -197,6 +197,7 @@ jobs:
           cp wire/chain_test.go "$RUNNER_TEMP/consumer/"
           cd "$RUNNER_TEMP/consumer"
           go mod init example.com/consumer
+          export GOPROXY=direct
           go get github.com/monstercameron/GoWebFrameWire/wire@${{ github.sha }}
           go mod tidy
           go mod verify
