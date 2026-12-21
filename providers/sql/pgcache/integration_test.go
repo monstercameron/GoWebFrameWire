@@ -261,6 +261,134 @@ func TestPostgresInvalidation(t *testing.T) {
 	})
 }
 
+func TestPostgresUnwatchedReplicaBoundedStaleness(t *testing.T) {
+	ctx, dbA := integrationDatabase(t)
+	topicA, err := pgevent.New[Invalidation](dbA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dsn := os.Getenv("WIRE_POSTGRES_DSN")
+	config, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal("invalid WIRE_POSTGRES_DSN")
+	}
+	// A second SQL pool and a separate cache backend represent an independent replica.
+	var schema string
+	if err := dbA.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {
+		t.Fatal("read integration schema", err)
+	}
+	config.RuntimeParams["search_path"] = schema
+	dbB := stdlib.OpenDB(*config)
+	dbB.SetMaxOpenConns(4)
+	t.Cleanup(func() { _ = dbB.Close() })
+	topicB, err := pgevent.New[Invalidation](dbB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := cache.Key{Scope: "tenant-a/user-a", Name: "unwatched-list"}
+	if _, err := dbA.ExecContext(ctx, `INSERT INTO posts (id, body) VALUES ('1', 'old')`); err != nil {
+		t.Fatal(err)
+	}
+	newReplica := func(topic Topic) *Cache[string] {
+		t.Helper()
+		backend, err := cache.New(cache.Limits[string]{Entries: 8, Bytes: 4096, Pending: 4})
+		if err != nil {
+			t.Fatal(err)
+		}
+		replica, err := New(integrationApp, backend, topic)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return replica
+	}
+	replicaA, replicaB := newReplica(topicA), newReplica(topicB)
+	watermarks := func(tx *sql.Tx) [ShardCount]uint64 {
+		t.Helper()
+		got, err := Watermarks(ctx, tx, topicA, integrationApp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	for _, replica := range []*Cache[string]{replicaA, replicaB} {
+		tx, err := dbA.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		marks := watermarks(tx)
+		_ = tx.Rollback()
+		if err := replica.Reset(ctx, marks); err != nil {
+			t.Fatal(err)
+		}
+		if err := replica.CatchUp(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loadBody := func(ctx context.Context) (string, error) {
+		var body string
+		err := dbB.QueryRowContext(ctx, `SELECT body FROM posts WHERE id = '1'`).Scan(&body)
+		return body, err
+	}
+	if _, err := replicaB.Load(ctx, key, time.Minute, loadBody); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := replicaA.Load(ctx, key, time.Minute, loadBody); err != nil {
+		t.Fatal(err)
+	}
+	const pollInterval = 100 * time.Millisecond
+	runCtx, stop := context.WithCancel(ctx)
+	runDone := make(chan error, 1)
+	go func() { runDone <- replicaB.Run(runCtx, pollInterval) }()
+	defer func() {
+		stop()
+		if err := <-runDone; err != nil {
+			t.Errorf("replica B Run() = %v, want nil", err)
+		}
+	}()
+	// Replica B has no notification subscription. A commits the row and durable
+	// invalidation; B must evict it on its next bounded poll.
+	writeTx, err := dbA.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeTx.ExecContext(ctx, `UPDATE posts SET body = 'new' WHERE id = '1'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Publish(ctx, writeTx, topicA, integrationApp, []cache.Key{key}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeTx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := replicaA.CatchUp(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, hit, err := replicaA.Lookup(ctx, key); err != nil || hit {
+		t.Fatalf("replica A Lookup() = (hit %v, err %v), want miss after catch-up", hit, err)
+	}
+	deadline := time.NewTimer(time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		_, hit, err := replicaB.Lookup(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !hit {
+			break
+		}
+		select {
+		case <-deadline.C:
+			t.Fatal("unwatched replica kept the stale list cache beyond 1 second")
+		case <-ticker.C:
+		}
+	}
+	if got, err := replicaB.Load(ctx, key, time.Minute, loadBody); err != nil || got != "new" {
+		t.Fatalf("replica B reload after eviction = (%q, %v), want (new, nil)", got, err)
+	}
+}
+
 // integrationDatabase installs the schema in a new namespace that only this
 // package's pool can see, and drops it afterwards.
 func integrationDatabase(t *testing.T) (context.Context, *sql.DB) {

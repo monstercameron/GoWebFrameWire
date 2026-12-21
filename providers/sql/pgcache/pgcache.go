@@ -95,6 +95,32 @@ func New[T any](app string, backend *cache.Cache[T], topic Topic) (*Cache[T], er
 	return &Cache[T]{app: app, backend: backend, topic: topic}, nil
 }
 
+// Run catches up every invalidation stream immediately and then at interval
+// until ctx is canceled. Call it for each replica; notifications may trigger
+// additional CatchUp calls but do not replace this polling bound. A catch-up
+// error ends Run and leaves the replica untrusted until recovery succeeds.
+// interval must be positive.
+func (c *Cache[T]) Run(ctx context.Context, interval time.Duration) error {
+	if c == nil || ctx == nil || interval <= 0 {
+		return errors.New("pgcache: cache, context, and positive interval are required")
+	}
+	if err := c.CatchUp(ctx); err != nil {
+		return err
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			if err := c.CatchUp(ctx); err != nil {
+				return err
+			}
+		}
+	}
+}
+
 // Publish appends one event per affected fixed shard to tx. The caller must
 // lock its feed row before calling Publish. Shard order is ascending, then
 // keys are sorted by scope and name. The caller owns commit and rollback.
