@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"html"
 	"os"
 	"strings"
 	"testing"
@@ -18,6 +19,9 @@ func TestReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Werks releases differ in which characters text nodes escape, so compare
+	// the declarations against the unescaped page text.
+	text := html.UnescapeString(string(page))
 	raw, err := os.ReadFile("../docs/api.md")
 	if err != nil {
 		t.Fatal(err)
@@ -34,7 +38,7 @@ func TestReference(t *testing.T) {
 			continue
 		}
 		checkNames(t, file)
-		if !strings.Contains(string(page), strings.TrimSpace(decls)) {
+		if !strings.Contains(text, strings.TrimSpace(decls)) {
 			t.Errorf("missing declaration block %d", i/2+1)
 		}
 	}
