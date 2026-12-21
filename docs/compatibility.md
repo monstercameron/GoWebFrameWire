@@ -27,11 +27,15 @@ tags or commit SHAs. It creates an isolated Go workspace from those checkouts,
 records their commit IDs and the resolved module graph, and fails unless both
 framework modules resolve to the requested checkout. It vets, builds and tests
 Wire's Go modules and builds and tests the production site against that tuple.
-Use the uploaded `compatibility-version-tuple` artifact when recording a
-qualification result. This is a component compatibility lane; it does not
-claim that the generated feed, browser interaction, SSR hydration, cancelled
-stream or two-instance deployment has passed. Those checks require the feed
-template and integration tracked by [Werks #95](https://github.com/monstercameron/GoWebFrameWerks/issues/95).
+The pull request matrix covers Widgets v0.15.3 and its development branch.
+Use the uploaded version tuple artifacts when recording a qualification
+result. A second job generates the Werks feed scaffold, applies its SQL file
+to disposable PostgreSQL, runs two authenticated server instances against the
+same database, posts from a native client, and checks cross-instance delivery
+from Chromium after SSR and Wasm hydration. The console browser probe also
+checks interrupted stream handling. Local single-process instructions live in
+the generated feed README; its in-memory mode is separate from the PostgreSQL
+lane.
 
 The `v0.1.0-draft.3` tag provides `wire.Chain`. The development server uses
 Werks v1.14.2. The [contract fixtures](upstream-fixtures.md) distinguish
