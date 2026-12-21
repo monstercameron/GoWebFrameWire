@@ -40,6 +40,10 @@ func (s *Server) Authenticate(ctx context.Context, credential identity.Credentia
 func (s *Server) Delegate(ctx context.Context, grantID string) (context.Context, error)
 ```
 
+`Chain` leaves the writer unwrapped itself, so `http.ResponseController` reaches the server writer. Middleware that wraps a response writer must expose `Unwrap` to preserve controller operations. `chain_http_test.go` exercises flush and trailers over real HTTP/1.1 and negotiated HTTP/2 TLS connections, HTTP/1.1 hijacking, client disconnect cancellation, and bounded TCP backpressure. Hijacking is an HTTP/1.1 fallback; HTTP/2 does not support `http.Hijacker`.
+
+`retry_paths_native_test.go` sends POST, GET and keyed POST requests over real HTTP connections through a composed middleware chain, the gateway reverse proxy and the default dependency policy. It verifies one upstream attempt for reset, 502, 503 with `Retry-After` and deadline failures, a sanitized application error, and a healthy route after each failure. An idempotency key is forwarded but does not itself opt an operation into replay-safe retries.
+
 Build a fresh binding per server from shared declarations before registering handlers. WithRegistry makes New validate and freeze a private dispatch snapshot including admission middleware. WithTunnel reserves /_fw/grpc-ws, requires WithAuthenticator and gives each server its own drainable bridge. Reject missing handlers, foreign bindings, duplicate policy owners and undeclared operations. Validate all options before activation. A failed build discards the private binding and leaves the source registry reusable. A successful build rejects late mutations to that binding. No server writes to the shared contract.
 
 Werks v1.14.2 routes HTTP, forms, SSE, SSR, batch and Invoke through the same active binding. Refuse to serve an unactivated binding. Two servers built in parallel from one contract must retain different handlers and policies.
