@@ -43,6 +43,10 @@ Pass [`tunnel.Config`](tunnel/tunnel_native.go) to `wire.WithTunnel` alongside `
 
 The [routed bridge](tunnel/lifecycle_native_test.go) supports HTTP/1.1 Upgrade with TLS HTTP/2 upstream. The [two-hop HTTP/2 browser test](interop/ingress/) uses a separate unary fixture; it does not exercise the production bridge. Werks' Extended CONNECT server support is under review in [PR #148](https://github.com/monstercameron/GoWebFrameWerks/pull/148); it requires the host HTTP/2 server to enable `EnableConnectProtocol`. The bridge still does not replace application service checks for object ownership or shared quota. [The reference service test](tunnel/reference_service_native_test.go) sends direct HTTP/2 gRPC and tunneled calls to the same service policy and quota state, but cannot establish that a particular application uses those checks. [Shared queue configuration and live delivery checks](https://github.com/monstercameron/GoWebFrameWerks/issues/120) remain separate deployment work.
 
+## Ordinary application WebSockets
+
+Use [`socket.Handler`](socket/socket.go) on a dedicated application path. Set `PrincipalExpiry` to read the verified principal from request context (for Wire, use `identity.From`). The handler requires a same-origin `Origin`, a configured application subprotocol, a message-size limit and a concurrent-connection limit. Its callback owns application framing; it does not use `grpc-ws.v1` or share the reserved `/_fw/grpc-ws` route. The current implementation and browser-client dependency support HTTP/1.1 Upgrade. RFC 8441 Extended CONNECT remains unimplemented and must be supplied by an ingress that explicitly supports it; this handler does not claim that coverage.
+
 ## Host routing on main
 
 Use [`gateway.New`](docs/api.md#host-routing) on a separate listener to host multiple apps. Each host gets its own fixed origin, readiness callback and optional Werks concurrency limiter. Call `g.Shutdown(ctx)` to drain traffic, including HTTP/1.1 upgrades. HTTP/2 Extended CONNECT remains unsupported on this hop.
