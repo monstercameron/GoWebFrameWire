@@ -25,6 +25,7 @@ async function run() {
     const status = page.getByRole("region", { name: "Operator dashboard" });
     await status.getByText("feed-a", { exact: true }).waitFor();
     await status.getByText("Ready", { exact: true }).waitFor();
+    await page.getByRole("region", { name: "Draft stream status" }).getByText("Draft unchanged after interrupted preview: first chunk", { exact: true }).waitFor();
     const editor = page.getByRole("region", { name: "Draft suggestion review" });
     const click = name => editor.getByRole("button", { name, exact: true }).click();
     await click("Apply suggestion");
@@ -42,7 +43,7 @@ async function run() {
     assert.equal(await page.getByText("feed-a", { exact: true }).count(), 0);
     assert.deepEqual(await page.evaluate(() => Array.from(new Set(window.violations))), []);
     assert.deepEqual(errors, []);
-    console.log("Chromium", browser.version(), "passed live revocation, escaped diff, apply, undo, redo and CSP checks");
+    console.log("Chromium", browser.version(), "passed interrupted draft stream, live revocation, escaped diff, apply, undo, redo and CSP checks");
   } finally {
     await browser.close();
   }

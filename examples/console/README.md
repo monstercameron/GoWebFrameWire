@@ -1,6 +1,6 @@
 # Widgets console
 
-This example is a separate Go module. It uses Werks v1.14.2, Widgets v0.15.3 and the immutable Wire commit in [go.mod](go.mod). The shared status and draft types come directly from Wire. Use Go 1.28rc1 with `GOWORK=off`.
+This example is a separate Go module. It uses Werks v1.15.1, Widgets v0.15.3 and the immutable Wire commit in [go.mod](go.mod). The shared status and draft types come directly from Wire. Use Go 1.28rc1 with `GOWORK=off`.
 
 ## Protected dashboard
 
@@ -30,4 +30,4 @@ $env:WIRE_CONSOLE_BROWSER = '1'
 go -C examples/console test -count=1 -timeout=120s -run '^TestBrowserConsole$' -v .
 ```
 
-The [browser test](browser_native_test.go) builds the Wasm entry point in a temporary directory and starts a loopback-only test server. It uses a fixture cookie and test-only revocation route. Never mount these handlers in a deployed app. Chromium checks the typed SSE response, accessible buttons, escaped text, undo and redo, a single connection across revocation, and zero CSP violations. Native tests cover the role and session boundaries separately.
+The [browser test](browser_native_test.go) builds the Wasm entry point in a temporary directory and starts a loopback-only test server. It uses a fixture cookie and test-only revocation route. Never mount these handlers in a deployed app. Chromium checks a typed draft preview that ends without a terminal event, verifies the draft stays unchanged and no second request starts, then checks accessible buttons, escaped text, undo and redo, a single operator connection across revocation, and zero CSP violations. Native tests cover the role and session boundaries separately.
