@@ -4,7 +4,7 @@ go 1.28rc1
 
 require (
 	github.com/minio/minio-go/v7 v7.0.95
-	github.com/monstercameron/GoWebFrameWire v0.1.1-0.20261221030811-a1ee0737cc10
+	github.com/monstercameron/GoWebFrameWire v0.2.1-0.20261221034312-d0afb0ac7020
 )
 
 require (
@@ -17,7 +17,7 @@ require (
 	github.com/klauspost/cpuid/v2 v2.2.11 // indirect
 	github.com/minio/crc64nvme v1.0.2 // indirect
 	github.com/minio/md5-simd v1.1.2 // indirect
-	github.com/monstercameron/GoWebFrameWerks v1.16.0 // indirect
+	github.com/monstercameron/GoWebFrameWerks v1.18.0 // indirect
 	github.com/philhofer/fwd v1.2.0 // indirect
 	github.com/pmezard/go-difflib v1.0.0 // indirect
 	github.com/rs/xid v1.6.0 // indirect
