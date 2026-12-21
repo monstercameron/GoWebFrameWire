@@ -7,8 +7,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"runtime"
+	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
 )
@@ -206,6 +210,63 @@ func BenchmarkNewDirectHTTPBoundary(b *testing.B) {
 		if w.Code != http.StatusNoContent {
 			b.Fatalf("got status %d, want %d", w.Code, http.StatusNoContent)
 		}
+	}
+}
+
+func TestBoundaryHTTPSoak(t *testing.T) {
+	rawDuration := os.Getenv("WIRE_BOUNDARY_SOAK")
+	if rawDuration == "" {
+		t.Skip("set WIRE_BOUNDARY_SOAK to run the local HTTP soak")
+	}
+	duration, err := time.ParseDuration(rawDuration)
+	if err != nil || duration <= 0 || duration > 30*time.Minute {
+		t.Fatalf("WIRE_BOUNDARY_SOAK = %q, want duration from 0 through 30m", rawDuration)
+	}
+	mw, err := New(Config{
+		Hosts: []string{"feed.example.test"}, PublicOrigins: []string{"https://feed.example.test"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	const sampleEvery = 1024
+	latencies := make([]int64, 0, 16_384)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	started := time.Now()
+	deadline := started.Add(duration)
+	var completed, failures uint64
+	for time.Now().Before(deadline) {
+		requestStart := time.Now()
+		r := httptest.NewRequest(http.MethodGet, "https://feed.example.test/health", nil)
+		r.RemoteAddr = "192.0.2.7:443"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		elapsed := time.Since(requestStart)
+		completed++
+		if w.Code != http.StatusNoContent {
+			failures++
+		}
+		if completed%sampleEvery == 0 {
+			latencies = append(latencies, elapsed.Nanoseconds())
+		}
+	}
+	ended := time.Now()
+	runtime.ReadMemStats(&after)
+	sort.Slice(latencies, func(i, j int) bool { return latencies[i] < latencies[j] })
+	percentile := func(p int) int64 {
+		if len(latencies) == 0 {
+			return 0
+		}
+		index := (p*len(latencies)+99)/100 - 1
+		return latencies[index]
+	}
+	elapsed := ended.Sub(started)
+	t.Logf("local boundary soak start=%s end=%s duration=%s completed=%d failures=%d requests_per_second=%.2f sampled=%d p95_ns=%d p99_ns=%d total_alloc_bytes=%d gc_cycles=%d", started.UTC().Format(time.RFC3339), ended.UTC().Format(time.RFC3339), elapsed, completed, failures, float64(completed)/elapsed.Seconds(), len(latencies), percentile(95), percentile(99), after.TotalAlloc-before.TotalAlloc, after.NumGC-before.NumGC)
+	if failures != 0 {
+		t.Fatalf("boundary soak had %d non-204 responses", failures)
 	}
 }
 
