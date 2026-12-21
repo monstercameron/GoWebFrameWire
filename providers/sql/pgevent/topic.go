@@ -12,6 +12,8 @@ import (
 	"math"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/monstercameron/GoWebFrameWerks/rpc"
 )
 
 // HeadSchema creates the per-stream sequence and retention watermark table. It
@@ -35,6 +37,7 @@ const EventSchema = `CREATE TABLE wire_events (
 	id text PRIMARY KEY,
 	stream text NOT NULL REFERENCES wire_event_heads (stream),
 	sequence bigint NOT NULL CHECK (sequence > 0),
+	traceparent text NOT NULL DEFAULT '' CHECK (traceparent = '' OR octet_length(traceparent) = 55),
 	payload json NOT NULL CHECK (octet_length(payload::text) <= 1048576),
 	UNIQUE (stream, sequence)
 )`
@@ -55,9 +58,10 @@ var errInvalidInput = errors.New("pgevent: invalid topic input")
 
 // Event is one durable event and its stream-local sequence.
 type Event[T any] struct {
-	ID       string
-	Sequence uint64
-	Value    T
+	ID          string
+	Sequence    uint64
+	Traceparent string
+	Value       T
 }
 
 // Topic appends events transactionally and reads bounded replay pages. It is
@@ -101,6 +105,10 @@ func (t *Topic[T]) Publish(ctx context.Context, tx *sql.Tx, stream string, value
 	if err != nil {
 		return Event[T]{}, fmt.Errorf("pgevent: generate event ID: %w", err)
 	}
+	traceparent := ""
+	if trace, ok := rpc.TraceFromContext(ctx); ok {
+		traceparent = rpc.FormatTraceparent(trace)
+	}
 	// One statement, so the head can never advance without its event, even if
 	// ctx is canceled between round trips and the caller still commits.
 	var sequence int64
@@ -113,19 +121,41 @@ func (t *Topic[T]) Publish(ctx context.Context, tx *sql.Tx, stream string, value
 			WHERE h.sequence < 9223372036854775807
 			RETURNING sequence
 		), event AS (
-			INSERT INTO wire_events (id, stream, sequence, payload)
-			SELECT $2::text, $1::text, sequence, $3::json FROM head
+			INSERT INTO wire_events (id, stream, sequence, traceparent, payload)
+			SELECT $2::text, $1::text, sequence, $3::text, $4::json FROM head
 			RETURNING sequence
 		)
-		SELECT sequence, pg_notify($4::text, '')::text FROM event`,
-		stream, id, string(payload), listenChannel).Scan(&sequence, &notified)
+		SELECT sequence, pg_notify($5::text, '')::text FROM event`,
+		stream, id, traceparent, string(payload), listenChannel).Scan(&sequence, &notified)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Event[T]{}, fmt.Errorf("pgevent: stream sequence exhausted: %w", errInvalidInput)
 	}
 	if err != nil {
 		return Event[T]{}, fmt.Errorf("pgevent: append event: %w", err)
 	}
-	return Event[T]{ID: id, Sequence: uint64(sequence), Value: value}, nil
+	return Event[T]{ID: id, Sequence: uint64(sequence), Traceparent: traceparent, Value: value}, nil
+}
+
+// Snapshot pairs an application-authorized snapshot with the stream head from
+// the same caller-owned repeatable-read transaction. Resume after Watermark;
+// later commits remain available to Read. The authorizer runs before the
+// snapshot callback, and neither callback may commit tx.
+func (t *Topic[T]) Snapshot(ctx context.Context, tx *sql.Tx, stream string, authorize func(context.Context, *sql.Tx) error, read func(context.Context, *sql.Tx) (T, error)) (value T, watermark uint64, err error) {
+	if ctx == nil || t == nil || tx == nil || !validStream(stream) || authorize == nil || read == nil {
+		return value, 0, fmt.Errorf("pgevent: topic, transaction, stream, authorizer, and snapshot reader are required: %w", errInvalidInput)
+	}
+	if err := authorize(ctx, tx); err != nil {
+		return value, 0, err
+	}
+	watermark, err = t.Head(ctx, tx, stream)
+	if err != nil {
+		return value, 0, err
+	}
+	value, err = read(ctx, tx)
+	if err != nil {
+		return value, 0, err
+	}
+	return value, watermark, nil
 }
 
 // Head returns the stream's latest sequence as seen by tx, or zero for a stream
@@ -181,7 +211,7 @@ func (t *Topic[T]) Read(ctx context.Context, stream string, after uint64, limit 
 		return nil, ErrGap
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, sequence, payload FROM wire_events
+		SELECT id, sequence, traceparent, payload FROM wire_events
 		WHERE stream = $1 AND sequence > $2
 		ORDER BY sequence LIMIT $3`, stream, int64(after), limit)
 	if err != nil {
@@ -194,7 +224,7 @@ func (t *Topic[T]) Read(ctx context.Context, stream string, after uint64, limit 
 		var event Event[T]
 		var sequence int64
 		var payload []byte
-		if err := rows.Scan(&event.ID, &sequence, &payload); err != nil {
+		if err := rows.Scan(&event.ID, &sequence, &event.Traceparent, &payload); err != nil {
 			return nil, fmt.Errorf("pgevent: scan replay event: %w", err)
 		}
 		if sequence < 1 || len(payload) > MaxPayloadBytes {
