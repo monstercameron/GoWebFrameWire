@@ -26,8 +26,10 @@ func TestWireTunnelCancellationTraceAndDrain(t *testing.T) {
 	defer stop()
 	const slow = "/feed.Feed/Wait"
 	const fast = "/feed.Feed/Read"
-	headers := make(chan rpc.TraceContext, 2)
+	const drainMethod = "/feed.Feed/DrainWait"
+	headers := make(chan rpc.TraceContext, 4)
 	cancelled := make(chan struct{})
+	drainCancelled := make(chan struct{})
 	backend := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.ProtoMajor != 2 || r.Header.Get("Authorization") != "Bearer delegated" || r.Header.Get("Cookie") != "" {
 			t.Error("expected HTTP/2 with delegated authentication only")
@@ -42,10 +44,14 @@ func TestWireTunnelCancellationTraceAndDrain(t *testing.T) {
 			t.Error("missing upstream trace")
 		}
 		headers <- span
-		if r.URL.Path == slow {
+		if r.URL.Path == slow || r.URL.Path == drainMethod {
 			select {
 			case <-r.Context().Done():
-				close(cancelled)
+				if r.URL.Path == slow {
+					close(cancelled)
+				} else {
+					close(drainCancelled)
+				}
 			case <-ctx.Done():
 			}
 			return
@@ -63,7 +69,7 @@ func TestWireTunnelCancellationTraceAndDrain(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(backend.Certificate())
 	cfg := tunnel.Config{
-		Routes:       map[string]string{slow: backend.URL, fast: backend.URL},
+		Routes:       map[string]string{slow: backend.URL, fast: backend.URL, drainMethod: backend.URL},
 		MetadataKeys: []string{"traceparent"},
 		TLSConfig:    &tls.Config{RootCAs: roots},
 		Authorize: func(context.Context, identity.Principal, string, grpcws.Metadata) identity.Outcome {
@@ -155,6 +161,32 @@ func TestWireTunnelCancellationTraceAndDrain(t *testing.T) {
 	case <-cancelled:
 	case <-ctx.Done():
 		t.Fatal("backend missed cancellation")
+	}
+	activeDone := make(chan error, 1)
+	go func() { activeDone <- invoke(ctx, drainMethod, rpc.NewTraceContext()) }()
+	select {
+	case <-headers:
+	case <-ctx.Done():
+		t.Fatal("active drain call did not reach upstream")
+	}
+	shutdownCtx, stopShutdown := context.WithTimeout(ctx, 50*time.Millisecond)
+	err = s.Shutdown(shutdownCtx)
+	stopShutdown()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Shutdown with active tunnel = %v, want context deadline", err)
+	}
+	select {
+	case <-drainCancelled:
+	case <-ctx.Done():
+		t.Fatal("shutdown did not cancel active upstream call")
+	}
+	select {
+	case <-activeDone:
+	case <-ctx.Done():
+		t.Fatal("shutdown did not join active browser call")
+	}
+	if err := s.Shutdown(ctx); err != nil {
+		t.Fatalf("repeated shutdown after forced tunnel close: %v", err)
 	}
 	if err := s.BeginDrain(ctx); err != nil {
 		t.Fatal(err)

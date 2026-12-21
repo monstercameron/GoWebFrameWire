@@ -168,3 +168,31 @@ func TestRequiredHealthFailureFailsWerksReadiness(t *testing.T) {
 		t.Fatalf("required failure status got %+v, want unready", status)
 	}
 }
+
+func TestHangingHealthCheckIsBoundedAndNotDuplicated(t *testing.T) {
+	var calls atomic.Int32
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	server, err := New(WithRequiredCheck("database", func(context.Context) error {
+		calls.Add(1)
+		<-release // Simulate a dependency that ignores cancellation.
+		return nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := app.New(nil).Handler(append([]app.HandlerOption{app.WithHealthChecks("/live", "/ready")}, server.HealthOptions()...)...)
+	for i := 0; i < 2; i++ {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/ready", nil))
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("probe %d status = %d, want 503", i+1, w.Code)
+		}
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("hanging dependency calls = %d, want one bounded invocation", got)
+	}
+	if got := server.Status(); got.Ready || got.UnhealthyChecks != 1 {
+		t.Fatalf("status after hanging dependency = %+v, want required failure", got)
+	}
+}
