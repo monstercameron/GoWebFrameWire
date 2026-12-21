@@ -87,6 +87,61 @@ func TestChainResponseControllerFlushAndTrailersOverHTTP(t *testing.T) {
 	}
 }
 
+func TestChainResponseControllerFlushAndTrailersOverHTTP2(t *testing.T) {
+	flushed := make(chan struct{})
+	continueResponse := make(chan struct{})
+	server := httptest.NewUnstartedServer(wire.Chain(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Trailer", "X-Final")
+		if _, err := io.WriteString(w, "first"); err != nil {
+			return
+		}
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Errorf("Flush() error = %v", err)
+			return
+		}
+		close(flushed)
+		select {
+		case <-continueResponse:
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set("X-Final", "complete")
+		_, _ = io.WriteString(w, "second")
+	}), responseControllerMiddleware))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+
+	client := server.Client()
+	resp, err := client.Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.ProtoMajor != 2 {
+		t.Fatalf("response protocol = %q, want HTTP/2", resp.Proto)
+	}
+	awaitSignal(t, flushed, "HTTP/2 handler flush")
+	first := make([]byte, len("first"))
+	if _, err := io.ReadFull(resp.Body, first); err != nil {
+		t.Fatalf("read flushed HTTP/2 bytes: %v", err)
+	}
+	if got := string(first); got != "first" {
+		t.Errorf("got flushed HTTP/2 body %q, want %q", got, "first")
+	}
+	close(continueResponse)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(body), "second"; got != want {
+		t.Errorf("got remaining HTTP/2 body %q, want %q", got, want)
+	}
+	if got, want := resp.Trailer.Get("X-Final"), "complete"; got != want {
+		t.Errorf("got HTTP/2 trailer %q, want %q", got, want)
+	}
+}
+
 func TestChainRequestCancellationOnClientDisconnect(t *testing.T) {
 	started := make(chan struct{})
 	canceled := make(chan struct{})
