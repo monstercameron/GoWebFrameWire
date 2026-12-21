@@ -143,6 +143,24 @@ try {
   await nativePage.getByText('native fallback complete', { exact: true }).waitFor();
   await nativePage.close();
 
+  for (const [user, other] of [['alice', 'bob'], ['bob', 'alice']]) {
+    const profile = await browser.newContext();
+    await profile.addCookies([{ name: 'user', value: user, url: baseURL }]);
+    const privatePage = await profile.newPage();
+    await privatePage.goto(baseURL, { waitUntil: 'domcontentloaded' });
+    const privateResponse = await privatePage.evaluate(async () => {
+      const response = await fetch('/private');
+      return { status: response.status, cache: response.headers.get('cache-control'), vary: response.headers.get('vary'), encoding: response.headers.get('content-encoding'), body: await response.text() };
+    });
+    if (privateResponse.status !== 200 || !/private, no-store/i.test(privateResponse.cache) || !/cookie/i.test(privateResponse.vary)) {
+      throw new Error(`unexpected private compressed response for ${user}: ${JSON.stringify(privateResponse)}`);
+    }
+    if (!privateResponse.body.includes(`personalized ${user}`) || privateResponse.body.includes(`personalized ${other}`)) {
+      throw new Error(`cross-profile fragment leak for ${user}: ${privateResponse.body}`);
+    }
+    await profile.close();
+  }
+
   if (pageErrors.length !== 0) throw new Error(`browser page errors: ${pageErrors.join('; ')}`);
   await page.close();
   process.stdout.write(`HTMLeX 1.3.0; Edge ${browser.version()}: native fallback, 422 and multipart submitter, all seven swap modes, target alias and scoped mount, ordered split chunks, incomplete EOF, one explicit operation-ID retry after partial mutation, superseded response discard, and page-close cancellation while the stream is pending passed.\n`);

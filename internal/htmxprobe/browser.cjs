@@ -67,6 +67,22 @@ async function run() {
       }
       await page.close();
     }
+    const alice = await browser.newContext();
+    const bob = await browser.newContext();
+    await alice.addCookies([{ name: "user", value: "alice", url }]);
+    await bob.addCookies([{ name: "user", value: "bob", url }]);
+    for (const [context, expected, forbidden] of [[alice, "alice", "bob"], [bob, "bob", "alice"]]) {
+      const privatePage = await context.newPage();
+      const response = await privatePage.goto(url + "/private");
+      assert.equal(response.status(), 200);
+      assert.match(response.headers()["cache-control"], /private, no-store/i);
+      assert.match(response.headers().vary, /cookie/i);
+      const body = await response.text();
+      assert.match(body, new RegExp("personalized " + expected));
+      assert.doesNotMatch(body, new RegExp("personalized " + forbidden));
+      await privatePage.close();
+      await context.close();
+    }
     assert.deepEqual(issues, []);
     console.log("Chromium", browser.version(), "htmx 2.0.11 and native form passed");
   } finally {

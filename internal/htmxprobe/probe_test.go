@@ -4,6 +4,7 @@
 package htmxprobe
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -111,6 +113,25 @@ func TestBrowser(t *testing.T) {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		_, _ = io.WriteString(w, ".styled{color:red}")
 	})
+	mux.HandleFunc("GET /private", func(w http.ResponseWriter, r *http.Request) {
+		user := "anonymous"
+		if cookie, err := r.Cookie("user"); err == nil {
+			user = cookie.Value
+		}
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("Vary", "Cookie")
+		if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			zw := gzip.NewWriter(w)
+			_, _ = fmt.Fprintf(zw, `<div id="private">personalized %s</div>`, user)
+			if err := zw.Close(); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+		_, _ = fmt.Fprintf(w, `<div id="private">personalized %s</div>`, user)
+	})
 	mux.HandleFunc("POST /posts", func(w http.ResponseWriter, r *http.Request) {
 		kind, err := fragment.Negotiate(w.Header(), r)
 		if err != nil || kind == fragment.HTMLeX {
@@ -166,6 +187,34 @@ func TestBrowser(t *testing.T) {
 	}
 	front := httptest.NewServer(httputil.NewSingleHostReverseProxy(target))
 	defer front.Close()
+	compressedRequest, err := http.NewRequest(http.MethodGet, front.URL+"/private", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compressedRequest.Header.Set("Accept-Encoding", "gzip")
+	compressedRequest.AddCookie(&http.Cookie{Name: "user", Value: "alice"})
+	compressed, err := http.DefaultClient.Do(compressedRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer compressed.Body.Close()
+	if compressed.Header.Get("Content-Encoding") != "gzip" || compressed.Header.Get("Cache-Control") != "private, no-store" || !strings.Contains(strings.ToLower(compressed.Header.Get("Vary")), "cookie") {
+		t.Fatalf("compressed private proxy headers = %v", compressed.Header)
+	}
+	reader, err := gzip.NewReader(compressed.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(decoded), "personalized alice") {
+		t.Fatalf("decoded proxy response = %q", decoded)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	output, err := exec.CommandContext(ctx, "node", "browser.cjs", front.URL).CombinedOutput()
