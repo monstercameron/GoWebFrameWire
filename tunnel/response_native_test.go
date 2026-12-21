@@ -207,3 +207,164 @@ func TestRoutedTunnelValidatesUpstreamResponses(t *testing.T) {
 		t.Fatalf("shutdown tunnel: %v", err)
 	}
 }
+
+func TestRoutedTunnelQueueBudgetsKeepFastCallsMoving(t *testing.T) {
+	for _, limits := range []struct {
+		name      string
+		appCap    int
+		socketCap int
+	}{
+		{name: "socket budget", appCap: 256 << 10, socketCap: 64 << 10},
+		{name: "application budget", appCap: 64 << 10, socketCap: 256 << 10},
+	} {
+		t.Run(limits.name, func(t *testing.T) {
+			runRoutedTunnelQueueBudgetScenario(t, limits.appCap, limits.socketCap)
+		})
+	}
+}
+
+func runRoutedTunnelQueueBudgetScenario(t *testing.T, appCap, socketCap int) {
+	const (
+		stallMethod = "/test.Budget/Stall"
+		fastMethod  = "/test.Budget/Fast"
+		streamCap   = 1 << 20
+		chunk       = 32 << 10
+	)
+	started := make(chan struct{}, 4)
+	canceled := make(chan struct{}, 4)
+	backend := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == stallMethod {
+			started <- struct{}{}
+			<-r.Context().Done()
+			canceled <- struct{}{}
+			return
+		}
+		w.Header().Set("Content-Type", "application/grpc")
+		w.Header().Add("Trailer", "Grpc-Status")
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read fast call: %v", err)
+			return
+		}
+		if _, err := w.Write(body); err != nil {
+			t.Errorf("write fast response: %v", err)
+			return
+		}
+		w.Header().Set("Grpc-Status", "0")
+	}))
+	backend.EnableHTTP2 = true
+	backend.StartTLS()
+	t.Cleanup(backend.Close)
+	roots := x509.NewCertPool()
+	roots.AddCert(backend.Certificate())
+	budget := grpcws.NewQueueBudget(appCap)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	s, err := wire.New(
+		wire.WithAuthenticator("wire-test", testAuthenticator{}),
+		wire.WithTunnel(tunnel.Config{
+			Routes:               map[string]string{stallMethod: backend.URL, fastMethod: backend.URL},
+			TLSConfig:            &tls.Config{RootCAs: roots},
+			MaxConcurrentStreams: 16,
+			MaxStreamQueueBytes:  streamCap,
+			MaxSocketQueueBytes:  socketCap,
+			QueueBudget:          budget,
+			Authorize: func(context.Context, identity.Principal, string, grpcws.Metadata) identity.Outcome {
+				return identity.Allow()
+			},
+			Delegate: func(context.Context, identity.Principal, string, time.Time) (string, error) {
+				return "service-test-credential", nil
+			},
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := s.Wrap(http.NotFoundHandler())
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("Authorization", "Bearer ingress-credential")
+		h.ServeHTTP(w, r)
+	}))
+	t.Cleanup(front.Close)
+	client, err := grpcws.Dial(ctx, "ws"+strings.TrimPrefix(front.URL, "http")+"/_fw/grpc-ws", grpcws.WithOrigin(front.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stall, err := grpcws.OpenClientStream(ctx, client, stallMethod, grpcws.RawBytesCodec{}, grpcws.StringCodec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("stalled upstream did not start")
+	}
+	for range 16 {
+		if err := stall.Send(make([]byte, chunk)); err != nil {
+			break
+		}
+	}
+	_, stallErr := stall.CloseAndRecv()
+	if status, ok := grpcws.FromError(stallErr); !ok || status.Code != grpcws.ResourceExhausted {
+		t.Fatalf("stalled call error = %v, want RESOURCE_EXHAUSTED", stallErr)
+	}
+	select {
+	case <-canceled:
+	case <-ctx.Done():
+		t.Fatal("saturated upstream did not observe cancellation")
+	}
+	got, err := grpcws.Unary(ctx, client, fastMethod, "fast", grpcws.StringCodec{}, grpcws.StringCodec{})
+	if err != nil || got != "fast" {
+		t.Fatalf("fast call got (%q, %v), want (%q, nil)", got, err, "fast")
+	}
+	if peak := budget.PeakQueuedBytes(); peak > appCap {
+		t.Fatalf("peak app queue = %d, want <= %d", peak, appCap)
+	}
+	reset, err := grpcws.OpenClientStream(ctx, client, stallMethod, grpcws.RawBytesCodec{}, grpcws.StringCodec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("reset upstream did not start")
+	}
+	if err := reset.Send([]byte("queued before reset")); err != nil {
+		t.Fatalf("send before reset: %v", err)
+	}
+	if err := reset.Close(); err != nil {
+		t.Fatalf("reset stalled stream: %v", err)
+	}
+	select {
+	case <-canceled:
+	case <-ctx.Done():
+		t.Fatal("reset upstream did not observe cancellation")
+	}
+	disconnected, err := grpcws.OpenClientStream(ctx, client, stallMethod, grpcws.RawBytesCodec{}, grpcws.StringCodec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("disconnect upstream did not start")
+	}
+	if err := disconnected.Send(make([]byte, chunk)); err != nil {
+		t.Fatalf("send before disconnect: %v", err)
+	}
+	if err := client.Close(); err != nil {
+		t.Errorf("close client: %v", err)
+	}
+	select {
+	case <-canceled:
+	case <-ctx.Done():
+		t.Fatal("disconnect upstream did not observe cancellation")
+	}
+	if err := s.Shutdown(ctx); err != nil {
+		t.Fatalf("shutdown tunnel: %v", err)
+	}
+	if queued := budget.QueuedBytes(); queued != 0 {
+		t.Fatalf("queued bytes after drain = %d, want 0", queued)
+	}
+	t.Logf("proxy queue peak %d bytes; app limit %d, socket limit %d, stream limit %d", budget.PeakQueuedBytes(), appCap, socketCap, streamCap)
+}
