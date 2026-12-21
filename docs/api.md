@@ -44,9 +44,11 @@ func (s *Server) Delegate(ctx context.Context, grantID string) (context.Context,
 
 `retry_paths_native_test.go` sends POST, GET and keyed POST requests over real HTTP connections through a composed middleware chain, the gateway reverse proxy and the default dependency policy. It verifies one upstream attempt for reset, 502, 503 with `Retry-After` and deadline failures, a sanitized application error, and a healthy route after each failure. An idempotency key is forwarded but does not itself opt an operation into replay-safe retries.
 
+The routed `tunnel.Bridge` requires a verified principal with a stable `GrantID` and `Revision`. After the authoritative session store commits logout or rotation, call `bridge.RevokeSession(grantID, revision)` to cancel calls and close every socket for that revision. Keep the authenticator connected to the same revocation state so a new handshake cannot reuse the old grant. Configure `tunnel.Config.Logger` for redacted per-OPEN records correlated by request and connection ID.
+
 Build a fresh binding per server from shared declarations before registering handlers. WithRegistry makes New validate and freeze a private dispatch snapshot including admission middleware. WithTunnel reserves /_fw/grpc-ws, requires WithAuthenticator and gives each server its own drainable bridge. Reject missing handlers, foreign bindings, duplicate policy owners and undeclared operations. Validate all options before activation. A failed build discards the private binding and leaves the source registry reusable. A successful build rejects late mutations to that binding. No server writes to the shared contract.
 
-Werks v1.14.2 routes HTTP, forms, SSE, SSR, batch and Invoke through the same active binding. Refuse to serve an unactivated binding. Two servers built in parallel from one contract must retain different handlers and policies.
+Werks v1.15.1 routes HTTP, forms, SSE, SSR, batch and Invoke through the same active binding. Refuse to serve an unactivated binding. Two servers built in parallel from one contract must retain different handlers and policies.
 
 Wrap preserves the identity result for downstream decisions. Public endpoints can serve anonymous content during credential failures. Protect resolves a predeclared check or returns a setup error. It gates a plain route before body reads, applies http.CrossOriginProtection for unsafe cookie requests and rejects unsafe cookie-authenticated requests with neither Origin nor Sec-Fetch-Site. Applications may add a CSRF token check after bounded form parsing. Never double-charge admission when an authorized route dispatches the same operation. Only a server-issued, invocation-local decision for the same principal and operation can be reused. A protected operation with no verified identity must fail even when called through an unexpected entry point. Werks Call metadata identifies a method. Resource authorization belongs in the typed service.
 
@@ -54,7 +56,7 @@ Wire checks the stream operation in Wrap before Werks commits SSE headers. Its m
 
 ## Local dispatch
 
-Werks v1.14.2 supports direct invocation of registered queries and actions through the same middleware as HTTP RPC. A binding snapshots one shared registry for each server. Its activated registry exposes form and upload metadata through Descriptor. Procedure is the sealed query and action interface. Streams and uploads have their own typed definitions.
+Werks v1.15.1 supports direct invocation of registered queries and actions through the same middleware as HTTP RPC. A binding snapshots one shared registry for each server. Its activated registry exposes form and upload metadata through Descriptor. Procedure is the sealed query and action interface. Streams and uploads have their own typed definitions.
 
 ```go
 func NewBinding(contract Registrar) *Binding
@@ -64,7 +66,7 @@ func Invoke[In, Out any](ctx context.Context, reg Registrar, proc Procedure[In, 
 
 Package wire. The development server accepts query and action handlers through WithProcedure or WithPublicProcedure. Its Unary constraint combines rpc.Procedure with a typed Call. New builds a private Werks binding. Use `app.New(mux, s.SSROptions()...)` before other render setup hooks and `s.Binding()` with rpc.Invoke. Protected operations use identity.NewOperation(proc.Name()). Public handlers receive no principal. WithMethod and WithStreamMethod remain proposed.
 
-Werks v1.14.2 passes the registry alone into rendering, which loses the binding needed to resolve shared declarations. It also marks only GET renders as read-only. SSROptions restores the active binding and read-only dispatch through app.WithSetup. Queries inherit verified identity, peer and request ID through the context. Raw credentials are excluded from the synthetic render request. Wrap independently refuses RPC actions on GET and HEAD. Keep the adapter until Werks passes the binding and marks every render read-only. See the [buffered, HEAD and deferred render tests](../render_dispatch_native_test.go).
+Werks v1.15.1 passes the registry alone into rendering, which loses the binding needed to resolve shared declarations. It also marks only GET renders as read-only. SSROptions restores the active binding and read-only dispatch through app.WithSetup. Queries inherit verified identity, peer and request ID through the context. Raw credentials are excluded from the synthetic render request. Wrap independently refuses RPC actions on GET and HEAD. Keep the adapter until Werks passes the binding and marks every render read-only. See the [buffered, HEAD and deferred render tests](../render_dispatch_native_test.go).
 
 ```go
 func WithRegistry(contract *rpc.Registry) Option
@@ -89,7 +91,7 @@ Set rpc.WithMaxUploadBytes and rpc.WithMaxUploadMemory at declaration. The memor
 
 ## Shared methods
 
-Werks v1.14.2 rpc/grpcws. Declare a full method name, streaming mode and request and response codecs once in the portable application package. Wasm, native gRPC, server registration and policy adapters consume the same typed descriptor.
+Werks v1.15.1 rpc/grpcws. Declare a full method name, streaming mode and request and response codecs once in the portable application package. Wasm, native gRPC, server registration and policy adapters consume the same typed descriptor.
 
 ```go
 type MethodMode uint8
@@ -156,13 +158,13 @@ func (g *Gateway) Ready(ctx context.Context) error
 func (g *Gateway) Shutdown(ctx context.Context) error
 ```
 
-Supply a fast, cancellation-aware readiness snapshot for each host and a separate Werks limiter per app. A missing route or failed check returns 503. Transport errors return 502. `Ready` succeeds when at least one app is ready and admission is open. Mount it on a separate management listener with a bounded context. `Shutdown` stops admission and waits for active requests, including HTTP/1.1 upgrades. A canceled drain context cancels the remaining requests. The caller also shuts down the listener.
+Supply a fast, cancellation-aware readiness snapshot for each host and a separate Werks limiter per app. A missing route or failed check returns 503. Transport errors return 502. `Ready` succeeds when at least one app is ready and admission is open. Mount it on a separate management listener with a bounded context. `Shutdown` stops admission and waits for active requests, including HTTP/1.1 upgrades and CONNECT tunnels. A canceled drain context cancels the remaining requests. The caller also shuts down the listener.
 
 Only trust explicit proxy prefixes whose operators replace incoming forwarding headers. Each trusted proxy must send `X-Forwarded-For`. Werks resolves the client, host and scheme before Wire rebuilds the forwarded headers. Configure the app to trust the gateway's direct address. Do not grant access based on custom identity headers.
 
-[Two-hop TLS HTTP/2 tests](../gateway/http2_native_test.go) verify framed bytes, response trailers and stream cancellation. [Upgrade tests](../gateway/upgrade_native_test.go) cover HTTP/1.1. CONNECT receives 501. Keep RFC 8441 traffic on a separate verified path until the gateway supports it.
+[Two-hop TLS HTTP/2 tests](../gateway/http2_native_test.go) verify framed bytes, response trailers and stream cancellation. [Upgrade tests](../gateway/upgrade_native_test.go) cover HTTP/1.1. CONNECT uses HTTP/1.1 hijacking and dials only the route's configured upstream; its authority selects the configured public host and is passed upstream as opaque data. HTTP/2 Extended CONNECT returns 501 because this handler does not expose the required bidirectional stream.
 
-Wire delegates peer resolution to Werks v1.14.2 app.ResolvePeer. Use wire.WithBoundary to validate the incoming host and public origin before authentication and routing. Integrated boundary denials get request IDs and completion logs. Use boundary.New outside Wrap for independent composition if you handle rejected requests separately. Choose one installation.
+Wire delegates peer resolution to Werks v1.15.1 app.ResolvePeer. Use wire.WithBoundary to validate the incoming host and public origin before authentication and routing. Integrated boundary denials get request IDs and completion logs. Use boundary.New outside Wrap for independent composition if you handle rejected requests separately. Choose one installation.
 
 ```go
 // Package wire
@@ -460,7 +462,7 @@ Wire derives app.WithCacheScope from verified identity and authorization revisio
 
 ## HTML fragments
 
-Werks v1.14.2 renders an isolated subtree with (*app.App).RenderFragment. Wire uses the returned HTML and CSS without document state. Package fragment negotiates the HTTP response before application code invokes an action.
+Werks v1.15.1 renders an isolated subtree with (*app.App).RenderFragment. Wire uses the returned HTML and CSS without document state. Package fragment negotiates the HTTP response before application code invokes an action.
 
 ```go
 type Variant uint8
@@ -749,7 +751,7 @@ Return the upload ID and signed PUT instructions only to the authorized caller. 
 
 An intent belongs to one audience, tenant, issuer, subject, client, grant and revision. The repository must atomically reject expired or cleanup-claimed intents and duplicate completions. Run `Cleanup` periodically. Each call leases one bounded batch of abandoned uploads, and deletion must be idempotent. A provider must also handle late writes already in flight when a URL expires.
 
-A signed URL is a bearer capability. Never log it. A changed grant prevents new links for the prior scope. Existing links can remain usable until expiry, capped at the issuing principal's deadline. The [local HTTPS test](../object/http_test.go) verifies constrained PUTs and pinned downloads after an overwrite. Deployment still requires a compatible object-store provider.
+A signed URL is a bearer capability. Never log it. A changed grant prevents new links for the prior scope. Existing links can remain usable until expiry, capped at the issuing principal's deadline. The [local HTTPS test](../object/http_test.go) verifies constrained PUTs and pinned downloads after an overwrite. The optional [S3 module](../providers/s3/README.md) provides a MinIO-compatible signer and requires bucket versioning.
 
 ## Errors and status codes
 

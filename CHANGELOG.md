@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-draft.42
+
+- Require GoWebFrameWerks v1.16.0. Carry per-socket and per-app byte budgets into the routed gRPC-WebSocket proxy so a stalled call is rejected while fast calls on the same connection keep moving, and record compressed browser message sizes in `PROTOCOLS.md`.
+- Add an ordinary application WebSocket profile, CONNECT tunnels in the gateway and a separate `providers/s3` module with a request signer tested against MinIO.
+- Record module ownership and Werks floors, pin nested modules to one Wire tuple, and check that tuple in CI. Fix the compatibility workflow so it runs against exact Werks and Widgets refs on the Wire toolchain.
+- Prove typed and legacy tunnel contracts with compile-negative and previous-client tests, recheck native and tunnel calls in the reference service, complete MCP conformance and shared session lifecycle checks, and verify that fragment responses keep events isolated.
+
 ## 0.1.0-draft.41
 
 - Require GoWebFrameWerks v1.15.1. Coordinate readiness withdrawal and HTTP drain, and certify the htmx and HTMLeX profiles through a real proxy, including compressed responses and per-user isolation.
