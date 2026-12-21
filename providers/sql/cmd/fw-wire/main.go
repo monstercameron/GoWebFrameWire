@@ -2,7 +2,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	jsonv1 "encoding/json"
 	jsonv2 "encoding/json/v2"
@@ -36,6 +35,9 @@ type appliedResult struct {
 }
 
 func main() {
+	if len(os.Args) == 1 {
+		os.Exit(runGatewayProcess(os.Stdin, os.Stderr))
+	}
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.LookupEnv))
 }
 
@@ -51,11 +53,14 @@ func run(args []string, stdin io.Reader, stdout io.Writer, lookupEnv func(string
 
 	switch args[1] {
 	case "check":
-		_, report, err := config.Inspect(bytes.NewReader(data), config.Overrides{})
+		inspected, err := inspectFWDocument(data)
 		if err != nil {
 			return writeResponse(stdout, envelope{Version: 1, Error: "invalid_request"}, 2)
 		}
-		return writeResponse(stdout, envelope{Version: 1, OK: true, Data: report}, 0)
+		return writeResponse(stdout, envelope{Version: 1, OK: true, Data: struct {
+			config.Report
+			Gateway *gatewaySummary `json:"gateway,omitempty"`
+		}{Report: inspected.report, Gateway: gatewaySummaryFor(inspected.gateway)}}, 0)
 	case "status":
 		var request statusRequest
 		if err := jsonv2.Unmarshal(data, &request, jsonv2.RejectUnknownMembers(true)); err != nil {

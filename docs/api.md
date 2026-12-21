@@ -133,7 +133,7 @@ For a configured Wire bridge require a complete route table and installed OPEN i
 
 ## Host routing
 
-The [gateway package](../gateway/gateway_native.go) runs on a separate, caller-owned listener. It forwards traffic to one fixed HTTP or HTTPS origin per public host. Procedure policy stays in the application. The `fw serve` gateway mode is still proposed.
+The [gateway package](../gateway/gateway_native.go) runs on a separate listener and forwards traffic to one fixed HTTP or HTTPS origin per public host. Procedure policy stays in the application. The optional `fw serve` integration uses `fw serve --wire <file> --app <absolute fw-wire executable>`; see the [adapter gateway guide](fw-adapter.md#gateway-mode) for its manifest, private management listener and shutdown behavior.
 
 ```go
 type Gateway struct {
