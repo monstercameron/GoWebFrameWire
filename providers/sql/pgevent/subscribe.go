@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/monstercameron/GoWebFrameWerks/rpc"
 )
 
 const (
@@ -53,7 +54,15 @@ func Subscribe[T any](ctx context.Context, reader Reader[T], stream string, afte
 			if after == ^uint64(0) || item.Sequence != after+1 {
 				return ErrGap
 			}
-			if err := receive(ctx, item); err != nil {
+			deliveryCtx := ctx
+			if item.Traceparent != "" {
+				parent, ok := rpc.ParseTraceparent(item.Traceparent)
+				if !ok || rpc.FormatTraceparent(parent) != item.Traceparent {
+					return errors.New("pgevent: stored event has an invalid trace parent")
+				}
+				deliveryCtx = rpc.WithTraceContext(ctx, parent.ChildSpan())
+			}
+			if err := receive(deliveryCtx, item); err != nil {
 				return err
 			}
 			after = item.Sequence

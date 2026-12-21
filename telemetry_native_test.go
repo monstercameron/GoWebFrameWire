@@ -78,7 +78,7 @@ func TestAuditedAction(t *testing.T) {
 		if tc.fail {
 			records.err = &rpc.StatusError{Status: 422, Code: "private", Message: "SYN_SINK", Fields: map[string]string{"private": "SYN_PROVIDER"}}
 		}
-		r := httptest.NewRequest("POST", "https://example.test/_fw/rpc/feed.publish", strings.NewReader(`"SYN_BODY"`))
+		r := httptest.NewRequest("POST", "https://example.test/_fw/rpc/feed.publish?email=alice%40example.test", strings.NewReader(`"SYN_BODY"`))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Traceparent", rpc.FormatTraceparent(parent))
 		r.Header.Set("Baggage", "user=SYN_USER")
@@ -107,7 +107,7 @@ func TestAuditedAction(t *testing.T) {
 	if err := s.Shutdown(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(logs.String()+fmt.Sprint(records.events), "SYN_") || !strings.Contains(logs.String(), parent.TraceID) || !strings.Contains(logs.String(), httpSpan.SpanID) {
+	if strings.Contains(logs.String()+fmt.Sprint(records.events), "SYN_") || strings.Contains(logs.String()+fmt.Sprint(records.events), "alice@example.test") || !strings.Contains(logs.String(), parent.TraceID) || !strings.Contains(logs.String(), httpSpan.SpanID) {
 		t.Fatalf("unsafe or incomplete diagnostics: %s", logs.String())
 	}
 }

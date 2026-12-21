@@ -103,6 +103,25 @@ func TestNewRejectsOriginAndMalformedTrustedChainBeforeBody(t *testing.T) {
 	}
 }
 
+func FuzzCanonicalOrigin(f *testing.F) {
+	for _, seed := range []string{"https://example.test", "http://127.0.0.1:80", "https://user@example.test", "https://example.test/path", "file:///tmp/x", "https://[::1]:443"} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		if len(raw) > 4096 {
+			t.Skip()
+		}
+		got, err := canonicalOrigin(raw)
+		if err != nil {
+			return
+		}
+		again, err := canonicalOrigin(got)
+		if err != nil || again != got {
+			t.Fatalf("canonical origin %q changed to %q, %v", got, again, err)
+		}
+	})
+}
+
 func TestNewCredentialedPreflightHasVaryAndExplicitPolicy(t *testing.T) {
 	mw, err := New(Config{
 		Hosts: []string{"feed.example.test"}, PublicOrigins: []string{"https://feed.example.test"},
@@ -163,6 +182,30 @@ func TestCookieProtectionUsesVerifiedProxyHost(t *testing.T) {
 	mw(CookieProtection(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))).ServeHTTP(w, r)
 	if !called || w.Code != http.StatusOK {
 		t.Fatalf("handler called=%v status=%d", called, w.Code)
+	}
+}
+
+func BenchmarkNewDirectHTTPBoundary(b *testing.B) {
+	mw, err := New(Config{
+		Hosts:         []string{"feed.example.test"},
+		PublicOrigins: []string{"https://feed.example.test"},
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		r := httptest.NewRequest(http.MethodGet, "https://feed.example.test/health", nil)
+		r.RemoteAddr = "192.0.2.7:443"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusNoContent {
+			b.Fatalf("got status %d, want %d", w.Code, http.StatusNoContent)
+		}
 	}
 }
 

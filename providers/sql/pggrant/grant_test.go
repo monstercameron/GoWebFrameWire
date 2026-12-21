@@ -1,15 +1,23 @@
 package pggrant
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/rpc"
+	wire "github.com/monstercameron/GoWebFrameWire"
+	"github.com/monstercameron/GoWebFrameWire/delivery"
 	"github.com/monstercameron/GoWebFrameWire/identity"
 	sqlstore "github.com/monstercameron/GoWebFrameWire/providers/sql"
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/internal/pgtest"
@@ -41,6 +49,111 @@ func TestNewValidation(t *testing.T) {
 	if err := validateGrant(invalid); err == nil {
 		t.Fatal("validateGrant(expired grant) error = nil, want error")
 	}
+}
+
+func TestPostgresRevocationStopsSecondInstanceStream(t *testing.T) {
+	dsn := pgtest.DSN(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	dbA, err := postgres.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dbA.Close() })
+	dbB, err := postgres.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dbB.Close() })
+	if _, err := dbA.ExecContext(ctx, Schema); err != nil {
+		t.Fatalf("apply grant schema: %v", err)
+	}
+	storeA, err := New(dbA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storeB, err := New(dbB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := testGrant(t)
+	revision, err := storeA.Provision(ctx, grant, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := principal(grant, revision)
+	guard, err := delivery.New(storeB.Revision, func(context.Context, identity.Principal, *rpc.Call) error { return nil }, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := rpc.NewRegistry()
+	stream := rpc.Stream[string, string](reg, "revocation.events")
+	release := make(chan struct{})
+	s, err := wire.New(
+		wire.WithRegistry(reg), wire.WithAuthenticator(p.Audience, revocationAuthenticator{principal: p}),
+		wire.WithStream(stream, func(_ context.Context, _ string, w *rpc.StreamWriter[string]) error {
+			if err := w.Send("visible-before-revocation"); err != nil {
+				return err
+			}
+			<-release
+			return w.Send("SYN_PROTECTED_AFTER_REVOCATION")
+		}, func(context.Context, identity.Principal) identity.Outcome { return identity.Allow() }),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	h := s.Wrap(s.Binding().HTTPHandler(append(guard.HTTPOptions(), rpc.WithPingInterval(time.Hour))...))
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/_fw/rpc/revocation.events", strings.NewReader(`"resource"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer fixture")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("stream status = %d, want 200", resp.StatusCode)
+	}
+	reader := bufio.NewReader(resp.Body)
+	var firstFrame strings.Builder
+	for !strings.Contains(firstFrame.String(), "visible-before-revocation") {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read first stream frame %q: %v", firstFrame.String(), err)
+		}
+		firstFrame.WriteString(line)
+	}
+	started := time.Now()
+	if _, err := storeA.Revoke(ctx, p, p.Revision); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("revoked instance B stream in %v, want <= 5s", elapsed)
+	}
+	if strings.Contains(string(body), "SYN_PROTECTED_AFTER_REVOCATION") || !strings.Contains(string(body), "stream_denied") {
+		t.Fatalf("revoked stream response = %q, want denial without protected frame", body)
+	}
+}
+
+type revocationAuthenticator struct{ principal identity.Principal }
+
+func (a revocationAuthenticator) Authenticate(context.Context, identity.Credential, string) (identity.Principal, identity.Outcome) {
+	return a.principal, identity.Allow()
 }
 
 func TestPostgresGrantTwoPoolsFreshReadCASAndRevocation(t *testing.T) {
@@ -144,13 +257,19 @@ func TestPostgresGrantTwoPoolsFreshReadCASAndRevocation(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
+	committedAt := time.Now()
 	revokedRevision, err := b.Revoke(ctx, current, 2)
 	if err != nil || revokedRevision != 3 {
 		t.Fatalf("Revoke() = (%d, %v), want (3, nil)", revokedRevision, err)
 	}
+	revokedAt := time.Now()
 	if got, err := a.Revision(ctx, current); err != nil || got != 0 {
 		t.Fatalf("Revision(revoked) = (%d, %v), want (0, nil)", got, err)
 	}
+	if observed := time.Since(committedAt); observed > 5*time.Second {
+		t.Fatalf("second-pool revocation denial took %v, want <= 5s (revoke returned at %v)", observed, revokedAt.Sub(committedAt))
+	}
+	t.Logf("second-pool denial observed %v after revoke commit; revoke call took %v", time.Since(committedAt), revokedAt.Sub(committedAt))
 	if _, err := a.Revoke(ctx, current, 2); !errors.Is(err, ErrConflict) {
 		t.Fatalf("Revoke(stale) error = %v, want ErrConflict", err)
 	}

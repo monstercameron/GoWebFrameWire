@@ -95,6 +95,27 @@ func TestStatusHandlerReturnsSafeSnapshotAndNamesHTTPCount(t *testing.T) {
 	}
 }
 
+func TestStatusHandlerNeverEchoesCanarySecrets(t *testing.T) {
+	const token = "operator-secret"
+	const cookie = "SYN_COOKIE_001"
+	principal := operatorPrincipal()
+	principal.Subject = "SYN_PRIVATE_SUBJECT_003"
+	handler := newHandler(t, principal, operatorAccess("feed-a"))
+	req := httptest.NewRequest(http.MethodGet, "/status", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Cookie", "session="+cookie)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want %d for ambiguous credentials; body %q", w.Code, http.StatusUnauthorized, w.Body.String())
+	}
+	for _, canary := range []string{token, cookie, principal.Subject} {
+		if strings.Contains(w.Body.String(), canary) {
+			t.Errorf("status response exposed %q: %s", canary, w.Body.String())
+		}
+	}
+}
+
 func TestNewRequiresDeclaredOperation(t *testing.T) {
 	server, err := wire.New(wire.WithAuthenticator("web-app", statusAuthenticator{principal: operatorPrincipal(), outcome: identity.Allow()}))
 	if err != nil {

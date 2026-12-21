@@ -18,6 +18,21 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+func FuzzParseApprovalPageBase(f *testing.F) {
+	for _, seed := range []string{"https://example.test/approve", "http://example.test", "https://example.test/a/../b", "https://user@example.test/", ""} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		if len(raw) > 4096 {
+			t.Skip()
+		}
+		u, err := parseApprovalPageBase(raw)
+		if err == nil && (u == nil || u.Scheme != "https" || u.Host == "") {
+			t.Fatalf("accepted invalid approval page base %#v", u)
+		}
+	})
+}
+
 type actionInput struct {
 	Post string `json:"post"`
 }

@@ -36,6 +36,212 @@ func TestLimitsAndInvalidInput(t *testing.T) {
 	}
 }
 
+func TestPostgresTwoPoolCommitOrder(t *testing.T) {
+	dsn := pgtest.DSN(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	dbA, err := postgres.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dbA.Close() })
+	dbB, err := postgres.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dbB.Close() })
+	for _, ddl := range []string{HeadSchema, EventSchema} {
+		if _, err := dbA.ExecContext(ctx, ddl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	topicA, _ := New[string](dbA)
+	topicB, _ := New[string](dbB)
+
+	txA, err := dbA.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := topicA.Publish(ctx, txA, "two-pool-order", "first commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	txB, err := dbB.BeginTx(ctx, nil)
+	if err != nil {
+		_ = txA.Rollback()
+		t.Fatal(err)
+	}
+	defer txB.Rollback()
+	var pid int
+	if err := txB.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		_ = txA.Rollback()
+		t.Fatal(err)
+	}
+	started, finished := make(chan struct{}), make(chan struct {
+		event Event[string]
+		err   error
+	}, 1)
+	go func() {
+		close(started)
+		event, err := topicB.Publish(ctx, txB, "two-pool-order", "second commit")
+		finished <- struct {
+			event Event[string]
+			err   error
+		}{event, err}
+	}()
+	<-started
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	blocked := false
+	for !blocked {
+		if err := dbA.QueryRowContext(ctx, `SELECT cardinality(pg_blocking_pids($1)) > 0`, pid).Scan(&blocked); err != nil {
+			_ = txA.Rollback()
+			t.Fatal(err)
+		}
+		if !blocked {
+			select {
+			case result := <-finished:
+				_ = txA.Rollback()
+				t.Fatalf("second writer completed before first commit: (%+v, %v)", result.event, result.err)
+			case <-ticker.C:
+			case <-ctx.Done():
+				_ = txA.Rollback()
+				t.Fatal("second writer did not wait for first stream lock")
+			}
+		}
+	}
+	if err := txA.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	second := <-finished
+	if second.err != nil {
+		t.Fatal(second.err)
+	}
+	if err := txB.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := topicA.Read(ctx, "two-pool-order", 0, 10)
+	if err != nil || len(got) != 2 || got[0].ID != first.ID || got[0].Value != "first commit" || got[1].ID != second.event.ID || got[1].Sequence != first.Sequence+1 {
+		t.Fatalf("commit order got (%+v, %v), want writer A then B", got, err)
+	}
+}
+
+func TestPostgresAuthorizedSnapshotMatchesWatermark(t *testing.T) {
+	ctx, db := testDatabase(t)
+	topic, err := New[string](db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `CREATE TABLE snapshot_state (id integer PRIMARY KEY, allowed boolean NOT NULL, value text NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO snapshot_state VALUES (1, true, 'before')`); err != nil {
+		_ = tx.Rollback()
+		t.Fatal(err)
+	}
+	if _, err := topic.Publish(ctx, tx, "snapshot", "before"); err != nil {
+		_ = tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	prune, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := topic.Prune(ctx, prune, "snapshot", 1, 1); err != nil {
+		_ = prune.Rollback()
+		t.Fatal(err)
+	}
+	if err := prune.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := topic.Read(ctx, "snapshot", 0, 10); !errors.Is(err, ErrGap) {
+		t.Fatalf("expired cursor got %v, want ErrGap", err)
+	}
+
+	unauthorized, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	denied := errors.New("snapshot access denied")
+	if _, err := db.ExecContext(ctx, `UPDATE snapshot_state SET allowed = false WHERE id = 1`); err != nil {
+		_ = unauthorized.Rollback()
+		t.Fatal(err)
+	}
+	if _, _, err := topic.Snapshot(ctx, unauthorized, "snapshot", func(ctx context.Context, tx *sql.Tx) error {
+		var allowed bool
+		if err := tx.QueryRowContext(ctx, `SELECT allowed FROM snapshot_state WHERE id = 1`).Scan(&allowed); err != nil {
+			return err
+		}
+		if !allowed {
+			return denied
+		}
+		return nil
+	}, func(context.Context, *sql.Tx) (string, error) {
+		called = true
+		return "secret", nil
+	}); !errors.Is(err, denied) || called {
+		_ = unauthorized.Rollback()
+		t.Fatalf("unauthorized snapshot got err=%v, callback=%t; want denied before read", err, called)
+	}
+	_ = unauthorized.Rollback()
+	if _, err := db.ExecContext(ctx, `UPDATE snapshot_state SET allowed = true WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err = db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, watermark, err := topic.Snapshot(ctx, tx, "snapshot", func(ctx context.Context, tx *sql.Tx) error {
+		var allowed bool
+		if err := tx.QueryRowContext(ctx, `SELECT allowed FROM snapshot_state WHERE id = 1`).Scan(&allowed); err != nil {
+			return err
+		}
+		if !allowed {
+			return denied
+		}
+		return nil
+	}, func(ctx context.Context, tx *sql.Tx) (string, error) {
+		var value string
+		err := tx.QueryRowContext(ctx, `SELECT value FROM snapshot_state WHERE id = 1`).Scan(&value)
+		return value, err
+	})
+	if err != nil || value != "before" || watermark != 1 {
+		_ = tx.Rollback()
+		t.Fatalf("snapshot got (%q, %d, %v), want before at watermark 1", value, watermark, err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	tx, err = db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE snapshot_state SET value = 'after' WHERE id = 1`); err != nil {
+		_ = tx.Rollback()
+		t.Fatal(err)
+	}
+	if _, err := topic.Publish(ctx, tx, "snapshot", "after snapshot"); err != nil {
+		_ = tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := topic.Read(ctx, "snapshot", watermark, 10)
+	if err != nil || len(resumed) != 1 || resumed[0].Value != "after snapshot" {
+		t.Fatalf("read after snapshot watermark got (%+v, %v), want only later commit", resumed, err)
+	}
+}
+
 func TestSchemaStatements(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -154,6 +360,40 @@ func TestPostgresTopic(t *testing.T) {
 		second, err := topic.Read(ctx, stream, 7, MaxPageSize)
 		if err != nil || len(second) != writers-7 || second[0].Sequence != 8 || second[len(second)-1].Sequence != writers {
 			t.Fatalf("second page got (%v, %v), want sequences 8 through %d", second, err, writers)
+		}
+	})
+
+	t.Run("missed wake replay and independent reader acknowledgements", func(t *testing.T) {
+		const stream = "independent-readers"
+		for _, value := range []string{"one", "two", "three"} {
+			if _, err := publish(ctx, db, topic, stream, value); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// No listener was active during publication. Durable reads recover every
+		// event, and each reader's cursor advances only after its own acceptance.
+		readerA, err := topic.Read(ctx, stream, 0, MaxPageSize)
+		if err != nil || len(readerA) != 3 {
+			t.Fatalf("reader A replay got (%v, %v), want three events", readerA, err)
+		}
+		ackA := readerA[0].Sequence
+		readerB, err := topic.Read(ctx, stream, 0, MaxPageSize)
+		if err != nil || len(readerB) != 3 {
+			t.Fatalf("reader B replay got (%v, %v), want three events", readerB, err)
+		}
+		ackB := readerB[1].Sequence
+		if ackA != 1 || ackB != 2 {
+			t.Fatalf("reader acknowledgements got (%d, %d), want (1, 2)", ackA, ackB)
+		}
+		// Reopening each reader from its own durable acknowledgement neither
+		// skips the other's events nor advances a cursor on read failure.
+		replayA, err := topic.Read(ctx, stream, ackA, MaxPageSize)
+		if err != nil || len(replayA) != 2 || replayA[0].ID != readerA[1].ID {
+			t.Fatalf("reader A resume got (%v, %v), want events two and three", replayA, err)
+		}
+		replayB, err := topic.Read(ctx, stream, ackB, MaxPageSize)
+		if err != nil || len(replayB) != 1 || replayB[0].ID != readerB[2].ID {
+			t.Fatalf("reader B resume got (%v, %v), want event three", replayB, err)
 		}
 	})
 

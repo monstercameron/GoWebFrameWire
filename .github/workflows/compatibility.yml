@@ -1,0 +1,84 @@
+name: Downstream compatibility
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      werks_ref:
+        description: Exact Werks tag or commit to qualify (defaults to the current release)
+        default: v1.16.0
+        required: false
+        type: string
+      widgets_ref:
+        description: Exact Widgets tag or commit to qualify (defaults to the current release)
+        default: v0.15.3
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  modules:
+    name: Exact Werks and Widgets refs
+    runs-on: ubuntu-latest
+    env:
+      GOWORK: ${{ runner.temp }}/compatibility/go.work
+      GOTOOLCHAIN: go1.28rc1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: wire
+      - uses: actions/checkout@v7
+        with:
+          repository: monstercameron/GoWebFrameWerks
+          ref: ${{ inputs.werks_ref || 'v1.16.0' }}
+          path: werks
+      - uses: actions/checkout@v7
+        with:
+          repository: monstercameron/GoWebFrameWidgets
+          ref: ${{ inputs.widgets_ref || 'v0.15.3' }}
+          path: widgets
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - name: Create isolated exact-ref workspace
+        shell: bash
+        run: |
+          mkdir -p "$(dirname "$GOWORK")"
+          go work init "$GITHUB_WORKSPACE/wire" "$GITHUB_WORKSPACE/werks" "$GITHUB_WORKSPACE/widgets"
+          go work use -r "$GITHUB_WORKSPACE/wire"
+          go work use -r "$GITHUB_WORKSPACE/werks"
+          go work use -r "$GITHUB_WORKSPACE/widgets"
+          {
+            echo "Go: $(go version)"
+            for project in wire werks widgets; do
+              echo "$project: $(git -C "$GITHUB_WORKSPACE/$project" rev-parse HEAD)"
+              git -C "$GITHUB_WORKSPACE/$project" describe --tags --always --dirty
+            done
+            go work edit -json
+            go list -m all
+          } | tee "$RUNNER_TEMP/compatibility-versions.txt"
+          resolved="$(go list -m -f '{{if eq .Path "github.com/monstercameron/GoWebFrameWerks"}}{{.Dir}}{{end}}' all | grep .)"
+          test "$resolved" = "$GITHUB_WORKSPACE/werks"
+          resolved="$(go list -m -f '{{if eq .Path "github.com/monstercameron/GoWebFrameWidgets"}}{{.Dir}}{{end}}' all | grep .)"
+          test "$resolved" = "$GITHUB_WORKSPACE/widgets"
+      - name: Vet, build and test every Wire module against selected refs
+        shell: bash
+        run: |
+          go -C wire run ./internal/check/cmd modules > "$RUNNER_TEMP/wire-modules.tsv"
+          while IFS=$'\t' read -r dir module_path go_version; do
+            [[ "$dir" == site || "$dir" == site/* ]] && continue
+            echo "Checking $module_path at $dir with exact upstream refs"
+            go -C "wire/$dir" vet ./...
+            go -C "wire/$dir" build ./...
+            go -C "wire/$dir" test -count=1 ./...
+          done < "$RUNNER_TEMP/wire-modules.tsv"
+          go -C wire/site test -tags production -count=1 ./...
+          go -C wire/site build -tags production ./...
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compatibility-version-tuple
+          path: ${{ runner.temp }}/compatibility-versions.txt
+          if-no-files-found: error

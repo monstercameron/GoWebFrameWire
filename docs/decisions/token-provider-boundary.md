@@ -1,7 +1,7 @@
 # Token and passkey provider boundary
 
 **Status: evaluation; no token issuance API added**  
-**Evaluated against:** GoWebFrameWire `v0.1.0-draft.34`, Go 1.28rc1, and the pinned GoWebFrameWerks `v1.14.2` module.
+**Evaluated against:** GoWebFrameWire `v0.1.0-draft.39`, Go 1.28rc1, and the pinned GoWebFrameWerks `v1.14.2` module.
 
 ## Decision
 
@@ -43,7 +43,7 @@ The Wire root module pins Werks `v1.14.2`. Inspection of that exact module found
 - `auth.AccountLockout` has bounded in-memory state and policy controls. No shared-store adapter contract was found in the pinned release.
 - Wire's current `identity.Authenticator` contract is sufficient to verify credentials issued elsewhere. Its `Outcome` already distinguishes allowed, denied, unauthenticated and unavailable results.
 
-Wire issue #44, the shared sessions, grants and revocations prerequisite, remains open. Therefore the evaluation does not claim cross-instance challenge consumption, refresh replay handling, family revocation, or fleet-wide lockout. Those require an authoritative shared provider and tests with independent Wire instances.
+Wire issue #44, the shared sessions, grants and revocations prerequisite, is closed. The `session` tests now exercise two independent Wire session adapters using Werks `CookieCodec` and an application-owned store contract. They cover overlapping key rotation, exact configured audience, cookie expiry/revocation, ambiguous cookies and redacted store outage. A test-only shared lifecycle authority also exercises cross-instance one-time challenge consumption, expiry, refresh replay and family revocation. These fixtures establish the expected shared-store semantics; they are not a production durable provider, WebAuthn ceremony, or a claim that Werks' process-local `ChallengeStore` became distributed. Applications must implement these operations atomically in their own shared authority.
 
 ## Reproduction
 
@@ -55,7 +55,7 @@ rg -n "type (CookieCodec|SessionStore|ChallengeStore|AccountLockout)|func (Verif
 rg -n "type Authenticator interface|type Outcome|func (Allow|Deny|Unavailable|Unauthenticated)" identity
 ```
 
-The first command reports `v1.14.2`; the source search locates the APIs listed above. The existing Wire identity tests cover typed allow/deny and provider-unavailable behavior in-process. They are not multi-instance session or token lifecycle tests. Before claiming the full acceptance criteria, add integration tests using two independent servers and a shared durable provider for exact audience, expiry, one-time challenge use, atomic refresh rotation and replay, key rotation, grant-family revocation, ambiguous credentials and provider outage.
+The first command reports `v1.14.2`; the source search locates the APIs listed above. The session tests use two independently constructed adapters and one app-owned shared-store fixture, not a database-backed durable provider. The challenge and refresh lifecycle test is likewise a deterministic app-owned authority fixture. Production database semantics, a real passkey ceremony across hosts, and fleet-wide lockout remain outside this evaluation and need a concrete application provider before they can be claimed.
 
 ## Consequences
 

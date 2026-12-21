@@ -3,6 +3,7 @@
 package fragmentprobe
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -98,6 +99,25 @@ func TestHTMLeXStreamThroughWireProxy(t *testing.T) {
 	upstreamMux.HandleFunc("GET /fallback", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = io.WriteString(w, "<!doctype html><html><body><p>native fallback complete</p></body></html>")
+	})
+	upstreamMux.HandleFunc("GET /private", func(w http.ResponseWriter, r *http.Request) {
+		user := "anonymous"
+		if cookie, err := r.Cookie("user"); err == nil {
+			user = cookie.Value
+		}
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("Vary", "Cookie")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			w.Header().Set("Content-Encoding", "gzip")
+			zw := gzip.NewWriter(w)
+			_, _ = fmt.Fprintf(zw, `<fragment target="#private(innerHTML)"><span>personalized %s</span></fragment>`, user)
+			if err := zw.Close(); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+		_, _ = fmt.Fprintf(w, `<fragment target="#private(innerHTML)"><span>personalized %s</span></fragment>`, user)
 	})
 	acknowledge := sync.OnceFunc(func() { close(ack) })
 	upstreamMux.HandleFunc("POST /ack", func(w http.ResponseWriter, _ *http.Request) {
