@@ -97,11 +97,12 @@ the table above from “unmeasured target” to a measured result. Wire does not
 currently expose one runtime configuration covering all proposed connection,
 stream, frame, queue, retry, lease, and recovery budgets.
 
-The CI PostgreSQL job [156468772503](https://github.com/monstercameron/GoWebFrameWire/actions/runs/50707033865/job/156468772503)
-also ran `TestPostgresRevocationStopsSecondInstanceStream`; its single observed
-revocation-to-denied-frame interval was 2.638 ms. This is a functional test
-sample, not a latency distribution or proof of the five-second worst-case
-fleet target.
+PostgreSQL CI jobs ran `TestPostgresRevocationStopsSecondInstanceStream` on
+two separate commits: [job 156468772503](https://github.com/monstercameron/GoWebFrameWire/actions/runs/50707033865/job/156468772503)
+observed 2.638 ms from revoke start to denial of the protected frame;
+[job 156470845527](https://github.com/monstercameron/GoWebFrameWire/actions/runs/50707679872/job/156470845527)
+observed 4.215 ms. These are functional test samples, not a latency
+distribution or proof of the five-second worst-case fleet target.
 
 ## Results record
 
