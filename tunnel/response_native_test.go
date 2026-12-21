@@ -299,7 +299,9 @@ func runRoutedTunnelQueueBudgetScenario(t *testing.T, appCap, socketCap int) {
 	case <-ctx.Done():
 		t.Fatal("stalled upstream did not start")
 	}
-	for range 16 {
+	// Exceed the upstream HTTP/2 flow-control window so a stopped reader
+	// retains bytes in the routed proxy queue instead of its transport buffers.
+	for range 256 {
 		if err := stall.Send(make([]byte, chunk)); err != nil {
 			break
 		}
