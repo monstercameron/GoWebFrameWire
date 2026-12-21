@@ -131,10 +131,16 @@ func TestConnectionLossRollsBackAndPoolRecovers(t *testing.T) {
 		t.Fatal("got nil commit error after terminating transaction backend")
 	}
 
+	recoveryStarted := time.Now()
 	var count int
 	query := fmt.Sprintf("SELECT count(*) FROM %s", table)
 	if err := primary.QueryRowContext(ctx, query).Scan(&count); err != nil {
 		t.Fatalf("pool query after backend loss failed: %v", err)
+	}
+	recoveryElapsed := time.Since(recoveryStarted)
+	t.Logf("PostgreSQL pool recovery after terminated backend: %s", recoveryElapsed)
+	if recoveryElapsed > time.Minute {
+		t.Fatalf("pool recovery took %s, want <= 1m", recoveryElapsed)
 	}
 	if count != 0 {
 		t.Fatalf("got %d committed rows, want 0 after rollback", count)

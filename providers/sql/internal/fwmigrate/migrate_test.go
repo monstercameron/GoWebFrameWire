@@ -11,6 +11,18 @@ import (
 	"testing"
 )
 
+func FuzzParseMigrationDocument(f *testing.F) {
+	f.Add([]byte(validData))
+	f.Add([]byte(`{"engine":"sqlite","steps":[]}`))
+	f.Add([]byte{0xff, '{', '}'})
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		if len(raw) > maxDataSize+1 {
+			t.Skip()
+		}
+		_, _, _ = parse(raw)
+	})
+}
+
 const validData = `{"engine":"sqlite","steps":[{"version":1,"name":"init","sql":"CREATE TABLE records (id INTEGER PRIMARY KEY)"}]}`
 
 func TestPlan(t *testing.T) {
