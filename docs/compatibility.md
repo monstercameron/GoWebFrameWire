@@ -73,8 +73,9 @@ server/API owner.
 
 These seven upstream issues are dependencies to verify, not evidence that a
 hook is implemented. The minimum Werks floor for Wire's currently integrated
-required profile is **v1.14.2**, the exact release pinned by the root, MCP and
-SQL modules. This is a module compatibility floor, not proof that every hook
+required profile is **v1.14.2**, the lowest release the MCP and SQL modules
+require. The root module requires v1.15.1, so a build that includes the root
+resolves to v1.15.1 by minimal version selection. This is a module compatibility floor, not proof that every hook
 below satisfies its full integration guarantee. Per-hook probe floors are
 listed where fixtures establish them; blocked guarantees remain blocked until
 the relevant release and real contract fixture pass. The upstream tracker is
