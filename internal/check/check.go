@@ -113,6 +113,12 @@ func CheckRepository(root string, modules []Module) error {
 	if err := checkModuleCycles(root, modules); err != nil {
 		problems = append(problems, err.Error())
 	}
+	if err := checkWireTuple(root, modules); err != nil {
+		problems = append(problems, err.Error())
+	}
+	if err := checkCompatibilityFloors(root); err != nil {
+		problems = append(problems, err.Error())
+	}
 	if err := checkVersion(root); err != nil {
 		problems = append(problems, err.Error())
 	}
@@ -127,6 +133,75 @@ func CheckRepository(root string, modules []Module) error {
 	}
 	if len(problems) != 0 {
 		return errors.New(strings.Join(problems, "\n"))
+	}
+	return nil
+}
+
+// checkWireTuple ensures every nested module that consumes Wire uses one immutable snapshot.
+func checkWireTuple(root string, modules []Module) error {
+	const wirePath = "github.com/monstercameron/GoWebFrameWire"
+	var selected string
+	for _, module := range modules {
+		if module.Path == wirePath {
+			continue
+		}
+		if module.Path != wirePath+"/mcp" && module.Path != wirePath+"/providers/sql" && module.Path != wirePath+"/providers/sql/mcpfeed" {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(root, module.Dir, "go.mod"))
+		if err != nil {
+			return err
+		}
+		requirements, _, err := parseModuleDirectives(string(data))
+		if err != nil {
+			return err
+		}
+		for _, required := range requirements {
+			if required != wirePath && required != wirePath+"/mcp" && required != wirePath+"/providers/sql" {
+				continue
+			}
+			version := requiredVersion(string(data), required)
+			if len(version) < 12 || !strings.HasPrefix(version, "v") || !versionPattern.MatchString(strings.TrimPrefix(version, "v")) {
+				return fmt.Errorf("%s: Wire dependency must be an immutable version", module.Dir)
+			}
+			commit := version[len(version)-12:]
+			if selected == "" {
+				selected = commit
+			} else if commit != selected {
+				return fmt.Errorf("%s: Wire dependency %s differs from tuple commit %s", module.Dir, version, selected)
+			}
+		}
+	}
+	return nil
+}
+
+func requiredVersion(data, modulePath string) string {
+	scanner := bufio.NewScanner(strings.NewReader(data))
+	for scanner.Scan() {
+		fields := strings.Fields(strings.SplitN(scanner.Text(), "//", 2)[0])
+		if len(fields) >= 2 && fields[0] == modulePath {
+			return fields[1]
+		}
+		if len(fields) >= 3 && fields[0] == "require" && fields[1] == modulePath {
+			return fields[2]
+		}
+	}
+	return ""
+}
+
+func checkCompatibilityFloors(root string) error {
+	content, err := os.ReadFile(filepath.Join(root, "docs", "compatibility.md"))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	text := string(content)
+	for _, required := range []string{"Maintainer: `monstercameron`", "Minimum Werks floor: `v1.14.2`", "| [#106]", "| [#107]", "| [#108]", "| [#109]", "| [#110]", "| [#111]", "| [#112]"} {
+		if !strings.Contains(text, required) {
+			return fmt.Errorf("docs/compatibility.md: missing checked compatibility record %q", required)
+		}
 	}
 	return nil
 }

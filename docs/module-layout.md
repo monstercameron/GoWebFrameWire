@@ -17,11 +17,11 @@ Werks and Widgets requirements are owned by the site and do not change the
 root module's dependency graph. Go commands run from the root do not traverse
 the nested module; verify it from `site/` separately.
 
-The [console example](../examples/console/README.md) uses the public Wire commit `c6ca488`, Werks v1.14.2 and Widgets v0.15.3. Its own module keeps Widgets out of the core server. CI checks native and Wasm builds. The browser test runs separately with Playwright.
+The [console example](../examples/console/README.md) currently uses the public Wire commit `c6ca488`, Werks v1.14.2 and Widgets v0.15.3. Its own module keeps Widgets out of the core server. CI checks native and Wasm builds. The browser test runs separately with Playwright.
 
-The optional [SQL module](../providers/sql/README.md) pins Wire at commit `f058f8c` and keeps each database driver in its own package.
+The optional [SQL module](../providers/sql/README.md) keeps each database driver in its own package. The current aligned root tuple for MCP, SQL and SQL MCP feed is Wire commit `a56fe9d` (`v0.1.0-draft.3.0.20261220232547-a56fe9de098c`).
 
-The optional [MCP module](../mcp/README.md) pins Wire at commit `643acc5` and isolates the official Go SDK from the root dependency graph.
+The optional [MCP module](../mcp/README.md) uses the same Wire snapshot as SQL and isolates the official Go SDK from the root dependency graph.
 
 Additional database providers, protocol interoperability adapters and CLI tools
 belong in their own modules when they need dependencies beyond the standard
