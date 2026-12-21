@@ -35,9 +35,9 @@ template and integration tracked by [Werks #95](https://github.com/monstercamero
 
 The `v0.1.0-draft.3` tag provides `wire.Chain`. The development server uses
 Werks v1.16.0 for its routed-proxy admission, completion and delivery-check
-hooks. Werks' real TLS/HTTP/2 Extended CONNECT server and proxy tests are in
-[PR #148](https://github.com/monstercameron/GoWebFrameWerks/pull/148), separate
-from the released dependency pin. The [contract fixtures](upstream-fixtures.md) distinguish
+hooks. Real TLS/HTTP/2 Extended CONNECT server and proxy tests are covered by
+[Werks PR #148](https://github.com/monstercameron/GoWebFrameWerks/pull/148),
+separate from the released Wire dependency pin. The [contract fixtures](upstream-fixtures.md) distinguish
 tested hooks from integration work still required. The [native peer](../interop/native/)
 and [browser ingress](../interop/ingress/) test separate transport paths.
 Passing both does not establish end-to-end feed delivery.
