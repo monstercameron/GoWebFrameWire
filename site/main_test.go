@@ -19,9 +19,10 @@ func TestReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Werks releases differ in which characters text nodes escape, so compare
-	// the declarations against the unescaped page text.
-	text := html.UnescapeString(string(page))
+	// Werks and Widgets releases differ in how code blocks are marked up
+	// (per-line spans, escaped characters), so compare the declarations
+	// against the page text with tags removed and entities decoded.
+	text := html.UnescapeString(stripTags(string(page)))
 	raw, err := os.ReadFile("../docs/api.md")
 	if err != nil {
 		t.Fatal(err)
@@ -79,4 +80,23 @@ func checkNames(t *testing.T, file *ast.File) {
 		}
 		return true
 	})
+}
+
+// stripTags removes markup. Code text is entity-escaped, so a literal '<'
+// always starts a tag.
+func stripTags(page string) string {
+	var b strings.Builder
+	b.Grow(len(page))
+	inTag := false
+	for i := 0; i < len(page); i++ {
+		switch c := page[i]; {
+		case c == '<':
+			inTag = true
+		case c == '>' && inTag:
+			inTag = false
+		case !inTag:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
