@@ -125,6 +125,9 @@ func CheckRepository(root string, modules []Module) error {
 	if err := checkLinks(root); err != nil {
 		problems = append(problems, err.Error())
 	}
+	if err := checkEvidenceLinks(root); err != nil {
+		problems = append(problems, err.Error())
+	}
 	if err := checkPortableImports(root, modules); err != nil {
 		problems = append(problems, err.Error())
 	}
@@ -133,6 +136,35 @@ func CheckRepository(root string, modules []Module) error {
 	}
 	if len(problems) != 0 {
 		return errors.New(strings.Join(problems, "\n"))
+	}
+	return nil
+}
+
+// checkEvidenceLinks requires linked tests in the support matrix and contracts
+// to name a real Go test or example declaration in the linked source file.
+func checkEvidenceLinks(root string) error {
+	for _, name := range []string{"support-matrix.md", "contracts.md"} {
+		path := filepath.Join(root, "docs", name)
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, match := range markdownLink.FindAllStringSubmatch(string(content), -1) {
+			target := strings.SplitN(match[1], " ", 2)[0]
+			parts := strings.SplitN(target, "#", 2)
+			if len(parts) != 2 || !strings.HasSuffix(parts[0], ".go") || (!strings.HasPrefix(parts[1], "Test") && !strings.HasPrefix(parts[1], "Example")) {
+				continue
+			}
+			source := filepath.Clean(filepath.Join(filepath.Dir(path), filepath.FromSlash(parts[0])))
+			data, err := os.ReadFile(source)
+			if err != nil {
+				return fmt.Errorf("docs/%s: evidence source %q: %w", name, parts[0], err)
+			}
+			declaration := regexp.MustCompile(`(?m)^func ` + regexp.QuoteMeta(parts[1]) + `\(`)
+			if !declaration.Match(data) {
+				return fmt.Errorf("docs/%s: evidence %q is not a test or example declaration in %s", name, parts[1], parts[0])
+			}
+		}
 	}
 	return nil
 }
