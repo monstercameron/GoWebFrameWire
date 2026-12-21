@@ -1,0 +1,78 @@
+name: Linux reference pressure budgets
+
+on:
+  workflow_dispatch:
+    inputs:
+      duration:
+        description: Pressure duration (for example 30m or 24h)
+        required: true
+        default: 30m
+        type: string
+      reference:
+        description: Require the full reference acceptance set
+        required: true
+        default: true
+        type: boolean
+  schedule:
+    - cron: '17 3 * * *'
+  pull_request:
+    paths:
+      - 'internal/loadref/**'
+      - 'tunnel/**'
+      - 'wire/**'
+      - '.github/workflows/reference-budgets.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  pressure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      GOWORK: 'off'
+      GOTOOLCHAIN: go1.28rc1
+      WIRE_LOADREF_RESULTS: ${{ runner.temp }}/wire-reference-result.json
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - name: Set workload profile
+        shell: bash
+        run: |
+          if [[ '${{ github.event_name }}' == 'pull_request' ]]; then
+            echo 'WIRE_LOADREF_DURATION=1m' >> "$GITHUB_ENV"
+            echo 'WIRE_LOADREF_CONNECTIONS=8' >> "$GITHUB_ENV"
+            echo 'WIRE_LOADREF_REQUIRE_REFERENCE=0' >> "$GITHUB_ENV"
+          else
+            duration='${{ inputs.duration }}'
+            if [[ '${{ github.event_name }}' == 'schedule' ]]; then duration='5h45m'; fi
+            if [[ '${{ github.event_name }}' == 'workflow_dispatch' && '${{ inputs.reference }}' == 'false' ]]; then
+              echo "WIRE_LOADREF_DURATION=$duration" >> "$GITHUB_ENV"
+              echo 'WIRE_LOADREF_CONNECTIONS=8' >> "$GITHUB_ENV"
+              echo 'WIRE_LOADREF_REQUIRE_REFERENCE=0' >> "$GITHUB_ENV"
+              exit 0
+            fi
+            echo "WIRE_LOADREF_DURATION=$duration" >> "$GITHUB_ENV"
+            echo 'WIRE_LOADREF_CONNECTIONS=500' >> "$GITHUB_ENV"
+            echo 'WIRE_LOADREF_REQUIRE_REFERENCE=1' >> "$GITHUB_ENV"
+          fi
+          {
+            echo "runner=$(uname -a)"
+            echo "cpu_model=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | xargs)"
+            echo "logical_cpus=$(nproc)"
+            echo "memory_bytes=$(awk '/MemTotal:/ {print $2 * 1024}' /proc/meminfo)"
+            echo "go=$(go version)"
+          } | tee "$RUNNER_TEMP/reference-host.txt"
+      - name: Run reference tunnel pressure
+        run: go run ./internal/loadref/cmd
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wire-reference-budgets-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/wire-reference-result.json
+            ${{ runner.temp }}/reference-host.txt
+          if-no-files-found: warn

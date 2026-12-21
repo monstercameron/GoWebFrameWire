@@ -111,3 +111,21 @@ generator and seed; offered load; timestamps; raw latency histogram; CPU, RSS,
 heap and queue high-water samples; errors and status counts; revocation and
 shutdown timelines; and recovery duration. Until that record exists, all
 numerical performance values above remain **unmeasured targets**.
+
+`internal/loadref/cmd` and `.github/workflows/reference-budgets.yml` add a
+Linux two-process tunnel workload and archive per-process `/proc` RSS and CPU
+time, Go goroutines, shared queue usage, message latency and errors. The
+workflow's pull-request mode is a short smoke at eight connections per
+instance. Its full mode requests 500 connections and eight streams per
+connection. This fixture is still incomplete: it does not test the frame
+boundary, measure the documented unary or OPEN-to-first-byte distributions,
+calculate the five-minute CPU percentage, perform a rolling restart, or
+interrupt PostgreSQL. A full-mode result therefore fails with those evidence
+items marked missing; it cannot qualify #11 or #63 by itself.
+
+GitHub-hosted Ubuntu jobs have a six-hour maximum. The scheduled job is capped
+at 5h45m to leave room for setup and artifact upload. The required continuous
+24-hour run cannot execute on that hosted runner and remains pending a
+long-running Linux runner. The hosted machine is also not the proposed
+`c7i.2xlarge`; its exact CPU and memory are recorded per run as a replacement
+environment and do not change any proposed budget.
