@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -28,13 +27,8 @@ func testRestore(t *testing.T, ctx context.Context, dsn string, source *Service)
 	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.User == nil || u.Port() == "" {
 		t.Fatal("restore drill requires a PostgreSQL URL with an explicit user and port")
 	}
-	ip, err := netip.ParseAddr(u.Hostname())
-	if err != nil || !ip.IsLoopback() || u.Query().Get("sslmode") != "disable" {
+	if (u.Hostname() != "127.0.0.1" && u.Hostname() != "::1") || u.Query().Get("sslmode") != "disable" {
 		t.Fatal("restore drill requires a disposable loopback server with sslmode=disable")
-	}
-	var host string
-	if err := source.pool.QueryRowContext(ctx, "SELECT host(inet_server_addr())").Scan(&host); err != nil || host != ip.String() {
-		t.Fatal("source pool does not match the loopback database")
 	}
 	schema := u.Query().Get("search_path")
 	if !regexp.MustCompile(`^wire_test_[a-f0-9]{24}$`).MatchString(schema) {
@@ -49,6 +43,10 @@ func testRestore(t *testing.T, ctx context.Context, dsn string, source *Service)
 	db := strings.TrimPrefix(u.Path, "/")
 	if !regexp.MustCompile(`^[a-zA-Z0-9_]+$`).MatchString(db) {
 		t.Fatal("invalid source database name")
+	}
+	var sourceDatabase, sourceSchema string
+	if err := source.pool.QueryRowContext(ctx, "SELECT current_database(), current_schema()").Scan(&sourceDatabase, &sourceSchema); err != nil || sourceDatabase != db || sourceSchema != schema {
+		t.Fatal("source pool does not match the disposable database and isolated schema")
 	}
 	archive := filepath.Join(t.TempDir(), "feed.dump")
 	target := "wire_restore_" + uniqueID(t)
