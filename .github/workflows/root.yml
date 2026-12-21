@@ -310,7 +310,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: monstercameron/GoWebFrameWerks
-          ref: v1.18.0
+          ref: wire-feed-v2compat
           path: werks
       - uses: actions/checkout@v7
         with:
