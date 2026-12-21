@@ -230,7 +230,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: monstercameron/GoWebFrameWerks
-          ref: wire-feed-template
+          ref: v1.18.0
           path: werks
       - uses: actions/checkout@v7
         with:
@@ -310,7 +310,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: monstercameron/GoWebFrameWerks
-          ref: wire-feed-template
+          ref: v1.18.0
           path: werks
       - uses: actions/checkout@v7
         with:
