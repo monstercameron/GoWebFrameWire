@@ -2,7 +2,9 @@
 
 This standalone module tests a real browser WebSocket over HTTP/2 Extended
 CONNECT to a Go TLS ingress, then tests the ingress-to-backend hop in two
-modes. Certificates are generated in memory for loopback listeners only.
+modes. Its opt-in Chromium run also sends a typed browser call through Wire's
+real `tunnel.Bridge` to a TLS HTTP/2 service. Certificates are generated in
+memory for loopback listeners only.
 
 ## Reproduce
 
@@ -21,25 +23,28 @@ $env:WIRE_INGRESS_BROWSER = "1"
 go -C interop/ingress test -count=1 -timeout=110s -v -run '^TestBrowser$' .
 ```
 
-The test asserts both CONNECT hops, then calls the same live HTTP/2 peer
-directly from Go using the [shared message and codec](shared/echo.go).
-It also runs two text echo controls. Without the opt-in, ordinary module
-tests still check that invalid terminal statuses cannot release unary data.
+The test asserts both CONNECT hops. Its `wire-bridge` case verifies that the
+browser call reaches Wire's bridge, Wire authorizes the method and delegates a
+fresh credential, and the backend receives an HTTP/2 gRPC request. The
+`typed-fixture` case calls the same live HTTP/2 peer directly from Go using the
+[shared message and codec](shared/echo.go). Two text echo controls include a
+separately identified HTTP/1.1 Upgrade fallback. Without the opt-in, ordinary
+module tests still check that invalid terminal statuses cannot release unary
+data.
 
-This serial unary adapter exists only in the fixture. It proves browser to
-ingress and ingress to fixture backend Extended CONNECT, plus the fixture's
-HTTP/2 gRPC response and trailers. It does not prove Wire's production
-`tunnel.Bridge` through an ingress: Werks v1.16.0 still documents its native
-`grpcws` handshake as HTTP/1.1 Upgrade and explicitly says RFC 8441 is not
-implemented. The `h1` mode below is an ordinary text WebSocket fallback; it
-does not carry typed calls. Production multiplexing, typed writes over
-fallback, duplex calls and generated protobuf calls through Chromium remain
-unproven.
+The browser probe is a loopback reference ingress, not a selected production
+deployment. Werks v1.18.0 adds server-side Extended CONNECT to `grpcws.Server`
+and `UpstreamProxy`. Wire's host HTTP/2 server must enable
+`EnableConnectProtocol` and explicitly allow the public browser Origin, which
+the ingress forwards to the private bridge. The `h1` mode below is an
+ordinary text WebSocket fallback; it does not carry typed calls. Typed writes
+over fallback, other duplex browser calls and generated protobuf calls through
+Chromium remain unproven.
 
 ## Manual diagnostics
 
-Build the browser-side typed client from `interop/ingress`. It imports Werks
-v1.14.2 and uses its public `grpcws.Dial`, `NewMethod` and `UnaryMethod` APIs.
+Build the browser-side typed client from `interop/ingress`. It uses Werks'
+public `grpcws.Dial`, `NewMethod` and `UnaryMethod` APIs.
 The Wasm output stays outside the repository:
 
 ```powershell
@@ -147,13 +152,14 @@ methods.
 ## Production integration boundary
 
 The fixture above is a reference probe, not a selected ingress deployment.
-Werks v1.16.0 was inspected directly (`docs/grpc-ws-v1.md`): its native
-handshake remains HTTP/1.1 Upgrade, and its spec explicitly says this does not
-imply RFC 8441. Werks issue #94 remains open for that missing path.
-Consequently the fixture cannot establish HTTP/2 CONNECT at the production
-bridge hop or prove trailers, half-close, cancellation, server-first delivery
-and drain over each production ingress path. Run this matrix again when the
-bridge exposes Extended CONNECT and a deployment ingress is selected.
+Werks v1.18.0 provides server-side Extended CONNECT for `grpcws.Server` and
+`UpstreamProxy`; Wire now uses that release.
+The production-bridge browser case proves CONNECT at both loopback hops and a
+typed unary call through Wire to an HTTP/2 backend. Werks' real-connection
+proxy test separately proves OPEN, DATA, HALF_CLOSE, response DATA and
+TRAILERS. The local probe does not establish behavior through a selected
+production ingress or a live deployment. Repeat the transport and drain
+matrix for the chosen ingress before making that deployment claim.
 
 Wire's `tunnel` tests exercise the real `grpcws` client against TLS HTTP/2
 services, including an allowed and denied method on one socket, no dial for
@@ -172,6 +178,13 @@ http_status=200 grpc_status=0 probe_result="typed-unary-ok"` and
 `BACKEND grpcws_trailers stream=1 grpc_status=0
 probe_result=["typed-unary-ok"]`. Browser result was
 `{"outcome":"ok","response":"typed-browser-response"}`.
+
+The additional `wire-bridge` run reported CONNECT on the browser-to-ingress
+and ingress-to-Wire hops, then returned the same typed response. The Wire
+bridge authorized `/probe.v1.Echo/Unary`, delegated a short-lived service
+credential, and the TLS HTTP/2 service verified that credential and the
+request protocol. The test also verifies the external Origin passes through
+the ingress only because it is configured in `tunnel.Config.AllowedOrigins`.
 
 ## Module checks
 

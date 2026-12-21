@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -27,7 +28,10 @@ type Route struct {
 	MaxInFlight  int
 	MaxQueue     int
 	QueueTimeout time.Duration
-	Shell        []byte
+	// RenderTimeout bounds queue wait and all SSR loader and render work.
+	RenderTimeout time.Duration
+	// Shell is a static, data-free fallback for eligible GET requests.
+	Shell []byte
 }
 
 // Admission implements app.SSRAdmission with per-route concurrency and a
@@ -44,18 +48,22 @@ type admissionPressure struct {
 	rejected         atomic.Uint64
 	fallbacks        atomic.Uint64
 	totalWait        atomic.Int64
+	loaderSamples    atomic.Uint64
+	totalLoader      atomic.Int64
 	firstByteSamples atomic.Uint64
 	totalFirstByte   atomic.Int64
 }
 
 type routeState struct {
-	limit *rpc.ConcurrencyLimiter
-	shell []byte
+	limit         *rpc.ConcurrencyLimiter
+	renderTimeout time.Duration
+	shell         []byte
 }
 
 // New validates and constructs route-scoped SSR admission. MaxInFlight must
 // be positive, MaxQueue must be non-negative, and QueueTimeout must be
-// positive when MaxQueue is nonzero. Shell bytes are copied at construction.
+// positive when MaxQueue is nonzero. RenderTimeout, when positive, bounds the
+// queue wait and complete render. Shell bytes are copied at construction.
 func New(routes ...Route) (*Admission, error) {
 	if len(routes) == 0 {
 		return nil, errors.New("render admission requires at least one route")
@@ -68,8 +76,8 @@ func New(routes ...Route) (*Admission, error) {
 		if cfg.MaxInFlight <= 0 || cfg.MaxQueue < 0 {
 			return nil, fmt.Errorf("render route %q has invalid concurrency limits", cfg.Pattern)
 		}
-		if cfg.QueueTimeout < 0 {
-			return nil, fmt.Errorf("render route %q has a negative queue timeout", cfg.Pattern)
+		if cfg.QueueTimeout < 0 || cfg.RenderTimeout < 0 {
+			return nil, fmt.Errorf("render route %q has a negative timeout", cfg.Pattern)
 		}
 		if cfg.MaxQueue > 0 && cfg.QueueTimeout <= 0 {
 			return nil, fmt.Errorf("render route %q requires a positive queue timeout", cfg.Pattern)
@@ -81,11 +89,39 @@ func New(routes ...Route) (*Admission, error) {
 			limit: rpc.NewConcurrencyLimiter(rpc.ConcurrencyConfig{
 				MaxInFlight: cfg.MaxInFlight, MaxQueue: cfg.MaxQueue, QueueTimeout: cfg.QueueTimeout,
 			}),
-			shell: bytes.Clone(cfg.Shell),
+			renderTimeout: cfg.RenderTimeout,
+			shell:         bytes.Clone(cfg.Shell),
 		}
 		a.hasShell = a.hasShell || len(cfg.Shell) != 0
 	}
 	return a, nil
+}
+
+// AcquireContext bounds the complete render, including admission queue time
+// and loader work, when Route.RenderTimeout is positive. The returned release
+// function releases admission and cancels the derived context exactly once.
+func (a *Admission) AcquireContext(ctx context.Context, pattern string) (context.Context, func(), error) {
+	if a == nil || ctx == nil || a.routes[pattern] == nil {
+		return nil, nil, errors.New("render: missing admission policy or context")
+	}
+	state := a.routes[pattern]
+	renderCtx := ctx
+	cancel := func() {}
+	if state.renderTimeout > 0 {
+		renderCtx, cancel = context.WithTimeout(ctx, state.renderTimeout)
+	}
+	release, err := a.Acquire(renderCtx, pattern)
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	var once sync.Once
+	return renderCtx, func() {
+		once.Do(func() {
+			release()
+			cancel()
+		})
+	}, nil
 }
 
 type fallbackKey struct{ owner *Admission }
@@ -119,6 +155,15 @@ func (a *Admission) Acquire(ctx context.Context, pattern string) (func(), error)
 	return nil, err
 }
 
+// ObserveSSR records render timing reported by Werks v1.18 or newer.
+func (a *Admission) ObserveSSR(event app.SSRAdmissionEvent) {
+	if a == nil || event.Loader < 0 {
+		return
+	}
+	a.pressure.loaderSamples.Add(1)
+	a.pressure.totalLoader.Add(int64(event.Loader))
+}
+
 // Pressure returns an aggregate snapshot of current render admission and
 // cumulative outcomes. Waiting counts outstanding limiter acquisitions,
 // including brief uncontended calls. TotalWait includes acquisition overhead.
@@ -134,6 +179,8 @@ func (a *Admission) Pressure() Pressure {
 		Rejected:         a.pressure.rejected.Load(),
 		Fallbacks:        a.pressure.fallbacks.Load(),
 		TotalWait:        time.Duration(a.pressure.totalWait.Load()),
+		LoaderSamples:    a.pressure.loaderSamples.Load(),
+		TotalLoader:      time.Duration(a.pressure.totalLoader.Load()),
 		FirstByteSamples: a.pressure.firstByteSamples.Load(),
 		TotalFirstByte:   time.Duration(a.pressure.totalFirstByte.Load()),
 	}

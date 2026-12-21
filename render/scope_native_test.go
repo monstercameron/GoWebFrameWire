@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -79,6 +80,97 @@ func TestWithPrivateScopeIsolatesWerksAppRenders(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPrivateScopeIsolatesBufferedAndStreamedHTTPRenders(t *testing.T) {
+	componentCache := app.NewComponentCache(8)
+	mux := router.New()
+	mux.Handle("/private", func(ctx context.Context, _ *router.Context) h.Node {
+		principal, ok := identity.From(ctx)
+		if !ok {
+			return h.P(h.T("anonymous"))
+		}
+		build, _ := ctx.Value(renderBuildKey{}).(string)
+		return app.CacheComponent(ctx, "profile", func(context.Context) h.Node {
+			return h.P(h.T(principal.Subject + "-revision-" + strconv.FormatUint(principal.Revision, 10) + "-" + build))
+		})
+	})
+
+	for _, mode := range []struct {
+		name string
+		mode app.SSRMode
+	}{{name: "buffered", mode: app.SSRBuffered}, {name: "streamed", mode: app.SSRStream}} {
+		t.Run(mode.name, func(t *testing.T) {
+			page := app.New(mux).Handler(app.WithSSRMode(mode.mode))
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				principal, _ := identity.From(r.Context())
+				build, _ := r.Context().Value(renderBuildKey{}).(string)
+				ctx := app.WithComponentCache(r.Context(), componentCache)
+				ctx = authctx.With(ctx, principal)
+				ctx = context.WithValue(ctx, renderBuildKey{}, build)
+				ctx, err := WithPrivateScope(ctx, "session-"+principal.Subject, "en-US", build)
+				if err != nil {
+					http.Error(w, "private scope unavailable", http.StatusInternalServerError)
+					return
+				}
+				page.ServeHTTP(privateHeaderWriter{ResponseWriter: w}, r.WithContext(ctx))
+			})
+
+			cases := []struct {
+				subject  string
+				revision uint64
+				build    string
+			}{
+				{subject: "user-alice", revision: 3, build: "build-a"},
+				{subject: "user-bob", revision: 3, build: "build-a"},
+				{subject: "user-alice", revision: 4, build: "build-a"},
+				{subject: "user-alice", revision: 4, build: "build-b"},
+				{subject: "user-alice", revision: 3, build: "build-a"},
+			}
+			for _, tc := range cases {
+				subject, revision, build := tc.subject, tc.revision, tc.build
+				principal := identity.Principal{
+					Subject: subject, Tenant: "tenant-north", Issuer: "https://issuer.example",
+					ClientID: "SYN_CLIENT_SECRET", GrantID: "SYN_GRANT_SECRET",
+					Scopes: []string{"profile:read", "SYN_BEARER_SECRET"}, Revision: revision, ExpiresAt: time.Now().Add(time.Minute),
+				}
+				request := httptest.NewRequest(http.MethodGet, "/private", nil)
+				request = request.WithContext(authctx.With(request.Context(), principal))
+				request = request.WithContext(context.WithValue(request.Context(), renderBuildKey{}, build))
+				response := httptest.NewRecorder()
+				handler.ServeHTTP(response, request)
+				if response.Code != http.StatusOK {
+					t.Fatalf("subject %q got status %d body %q", subject, response.Code, response.Body.String())
+				}
+				want := subject + "-revision-" + strconv.FormatUint(revision, 10) + "-" + build
+				if !strings.Contains(response.Body.String(), want) {
+					t.Errorf("render lacks scoped profile %q: %q", want, response.Body.String())
+				}
+				for _, marker := range []string{"SYN_CLIENT_SECRET", "SYN_GRANT_SECRET", "SYN_BEARER_SECRET"} {
+					if strings.Contains(response.Body.String(), marker) {
+						t.Errorf("render leaked private marker %q: %q", marker, response.Body.String())
+					}
+				}
+				if got := response.Header().Get("Cache-Control"); got != "private, no-store" {
+					t.Errorf("Cache-Control = %q, want private, no-store", got)
+				}
+			}
+		})
+	}
+}
+
+type renderBuildKey struct{}
+
+type privateHeaderWriter struct{ http.ResponseWriter }
+
+func (w privateHeaderWriter) WriteHeader(status int) {
+	SetPrivateHeaders(w.Header())
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w privateHeaderWriter) Write(body []byte) (int, error) {
+	SetPrivateHeaders(w.Header())
+	return w.ResponseWriter.Write(body)
 }
 
 func TestWithPrivateScopeSeparatesEveryRenderDimension(t *testing.T) {
