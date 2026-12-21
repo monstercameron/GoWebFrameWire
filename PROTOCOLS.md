@@ -16,6 +16,15 @@ Shared Go types still need an encoding when they cross a network. Use the existi
 
 Keep a previous-client fixture. An already downloaded Wasm binary may use yesterday's types after the server updates.
 
+Wire's native fixture pins a previous client to Werks v1.13.1 and runs it
+against a Werks v1.15.1 server. Compile-negative modules ensure typed methods
+reject mismatched request and response types at build time. These fixtures
+cover the recorded v1 protocol and method contract; they do not guarantee
+compatibility after an application changes its message schema.
+The native Werks server still lacks RFC 8441 Extended CONNECT (Werks #94).
+Wire's separate browser ingress fixture proves both HTTP/2 hops through its
+own framing adapter, but it does not close that native-server integration gap.
+
 ## Routes and responsibilities
 
 | Path or client | Proposed behavior | Scope |
@@ -85,7 +94,7 @@ The [Werks v1.10.0 WebSocket handshake](https://github.com/monstercameron/GoWebF
 
 ## Retired builds
 
-Keep the [HTTP 426 contract](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/app/rolling_deploy_native.go#L115-L137). Werks v1.14.2 sends `fw-build` metadata on each build-aware Wasm OPEN, including reused sockets, and on build-aware native calls. Use it only for compatibility. Accept current and tolerated builds. Give legacy peers missing this field an explicit compatibility window.
+Keep the [HTTP 426 contract](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/app/rolling_deploy_native.go#L115-L137). Werks v1.15.1 sends `fw-build` metadata on each build-aware Wasm OPEN, including reused sockets, and on build-aware native calls. Use it only for compatibility. Accept current and tolerated builds. Give legacy peers missing this field an explicit compatibility window.
 
 [The routed retirement test](tunnel/rollout_native_test.go) exercises a write before and after expiry on the same socket. The authenticated service checks the window before running the method. The second call reaches the service and receives reload trailers. Further calls fail locally. Existing long-lived subscriptions still need a separate retirement check.
 

@@ -3,10 +3,12 @@
 package tunnel_test
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -161,6 +163,102 @@ func TestOpenAdmissionRoutesAndDelegatesOverOneConnection(t *testing.T) {
 	}
 	if got := delegated.Load(); got != 1 {
 		t.Fatalf("delegation calls got %d, want 1", got)
+	}
+}
+
+func TestTunnelAuthenticationAndProtocolFailuresDoNotFallback(t *testing.T) {
+	bridge, err := tunnel.New(tunnel.Config{
+		Routes: map[string]string{"/test.Service/Call": "https://service.example"},
+		Authorize: func(context.Context, identity.Principal, string, grpcws.Metadata) identity.Outcome {
+			return identity.Allow()
+		},
+		Delegate: func(context.Context, identity.Principal, string, time.Time) (string, error) {
+			return "service-token", nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := wire.New(wire.WithAuthenticator("wire-test", testAuthenticator{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	front := httptest.NewServer(server.Wrap(bridge))
+	t.Cleanup(front.Close)
+
+	for _, tc := range []struct {
+		name       string
+		auth       bool
+		offer      string
+		wantStatus int
+	}{
+		{name: "authentication failure", offer: grpcws.Subprotocol, wantStatus: http.StatusUnauthorized},
+		{name: "omitted offer", auth: true, wantStatus: http.StatusBadRequest},
+		{name: "unsupported offer", auth: true, offer: "grpc-ws.v0", wantStatus: http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodGet, front.URL+"/", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Origin", front.URL)
+			if tc.offer != "" {
+				req.Header.Set("Connection", "Upgrade")
+				req.Header.Set("Upgrade", "websocket")
+				req.Header.Set("Sec-WebSocket-Version", "13")
+				req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+				req.Header.Set("Sec-WebSocket-Protocol", tc.offer)
+			}
+			if tc.auth {
+				req.Header.Set("Authorization", "Bearer ingress-credential")
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != tc.wantStatus {
+				t.Fatalf("response status got %d, want %d", resp.StatusCode, tc.wantStatus)
+			}
+		})
+	}
+}
+
+func TestTunnelSelectsSupportedProtocolFromOrderedOffers(t *testing.T) {
+	bridge, err := tunnel.New(tunnel.Config{
+		Routes: map[string]string{"/test.Service/Call": "https://service.example"},
+		Authorize: func(context.Context, identity.Principal, string, grpcws.Metadata) identity.Outcome {
+			return identity.Allow()
+		},
+		Delegate: func(context.Context, identity.Principal, string, time.Time) (string, error) {
+			return "service-token", nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := wire.New(wire.WithAuthenticator("wire-test", testAuthenticator{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	front := httptest.NewServer(server.Wrap(bridge))
+	t.Cleanup(front.Close)
+	address := strings.TrimPrefix(front.URL, "http://")
+	conn, err := net.Dial("tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	request := fmt.Sprintf("GET / HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer ingress-credential\r\nOrigin: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: other.v2, %s\r\n\r\n", address, front.URL, grpcws.Subprotocol)
+	if _, err := conn.Write([]byte(request)); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodGet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols || resp.Header.Get("Sec-WebSocket-Protocol") != grpcws.Subprotocol {
+		t.Fatalf("negotiation got status %d and selected %q, want 101 and %q", resp.StatusCode, resp.Header.Get("Sec-WebSocket-Protocol"), grpcws.Subprotocol)
 	}
 }
 
