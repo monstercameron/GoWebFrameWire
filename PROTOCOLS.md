@@ -24,7 +24,7 @@ Keep a previous-client fixture. An already downloaded Wasm binary may use yester
 | Native gRPC | Ingress routes HTTP/2 `application/grpc` directly to the same service as the bridge. Preserve trailers and cancellation. | v1 |
 | HTTP/1.1 and HTTP/2 | Serve or proxy normal requests, SSR, Wasm, typed HTTP RPC, SSE and uploads. Use TLS with ALPN in production. | Hosting baseline |
 | Agent at `/mcp` | Use [Streamable HTTP in the app](docs/mcp-ssr.md#production-mcp) for opted-in queries and confirmed actions. Validate mirrored headers against the request and enforce delegated access in the app. | Required for the v1 demo |
-| Ordinary WebSockets | Use `socket.Handler` on a separate authenticated route with its own allowed subprotocol and limits. HTTP/1.1 Upgrade is implemented; RFC 8441 Extended CONNECT remains unimplemented. Preserve the negotiated subprotocol. | Optional profile; HTTP/2 pending |
+| Ordinary WebSockets | Use `socket.Handler` on a separate authenticated route with its own allowed subprotocol and limits. HTTP/1.1 Upgrade and RFC 8441 Extended CONNECT are supported by the optional module. Enable Extended CONNECT on each hosting HTTP/2 server or proxy hop. Preserve the negotiated subprotocol. | Optional profile |
 | Browser without WebSockets | Use Werks HTTP RPC for unary calls and SSE for server streams where explicitly bound. | v1 fallback. gRPC-Web later. |
 | HTTP/3 | The public ingress can terminate QUIC for pages and assets. Keep HTTP/2 and HTTP/1.1 available. | Later |
 | WebRTC | Exchange authenticated offers, answers and ICE candidates over the tunnel. Test STUN and short-lived TURN credentials separately. | Later |
@@ -49,7 +49,7 @@ The service validates the method, issuer, audience, delegation and tenant on eac
 
 **Draft for Werks.** This describes [the current binary layout](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/rpc/grpcws/wire_frames.go) and proposes stricter negotiation and lifecycle rules. Validate against captured old clients before treating the specification as final.
 
-Prefer RFC 8441 HTTP/2 Extended CONNECT with the websocket protocol on Go 1.28. The server advertises support before the browser can use it. HTTP/1.1 Upgrade is the fallback for peers without Extended CONNECT. No fallback on failed authentication, policy denial or incompatible subprotocol. In production the proposed TLS ingress must support this on both hops. Confirm the actual transport independently on each hop.
+Prefer RFC 8441 HTTP/2 Extended CONNECT with the websocket protocol on Go 1.28. The standalone Wire `socket.Handler` accepts it when its host enables `HTTP2Config.EnableConnectProtocol`; it also accepts HTTP/1.1 Upgrade. Configure and verify the setting on each hosting or proxy hop. Do not silently downgrade an authentication, policy or subprotocol refusal. The `gateway` module still does not proxy Extended CONNECT; verify the actual transport independently on each hop.
 
 Clients offer supported WebSocket subprotocols in order of preference. Select a single mutually supported version and echo it before accepting calls. Start with `grpc-ws.v1`. Keep v1 available while older clients are supported. Reject no overlap. Werks v1.10.0 allows an omitted offer. Inventory such clients before enforcing the proposed strict handshake. HTTP negotiation, tunnel framing and application schema compatibility are separate concerns.
 
