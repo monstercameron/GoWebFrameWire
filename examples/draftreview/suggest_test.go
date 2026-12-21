@@ -92,6 +92,37 @@ func TestStartSuggestionCancellationDoesNotStage(t *testing.T) {
 	}
 }
 
+func TestInterruptedSuggestionDoesNotStartAnotherPaidRun(t *testing.T) {
+	e := New(context.Background(), Fields{Title: "Original", Body: "Body"})
+	starts := 0
+	run, err := StartSuggestion(context.Background(), e, fakeDrafter(func(ctx context.Context, _ Fields, emit func(string) error) (Fields, error) {
+		starts++
+		if err := emit("first chunk"); err != nil {
+			return Fields{}, err
+		}
+		<-ctx.Done()
+		return Fields{}, ctx.Err()
+	}), func(context.Context, Fields) error { return nil }, draft.Limits{MaxChunks: 2, MaxBytes: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	receivePreview(t, run, "first chunk")
+	// Model a lost preview connection: cancel the owner-scoped attempt and wait
+	// for its producer. Re-reading the completed run cannot restart the drafter.
+	run.Cancel()
+	for range 2 {
+		if err := run.Wait(); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Wait() error = %v, want context.Canceled", err)
+		}
+	}
+	if starts != 1 {
+		t.Fatalf("drafter starts = %d, want one paid attempt", starts)
+	}
+	if _, ok := e.Suggestion(); ok {
+		t.Fatal("interrupted run staged a suggestion")
+	}
+}
+
 func TestDiscardDuringSuggestionPreventsLateStaging(t *testing.T) {
 	e := New(context.Background(), Fields{Title: "Original", Body: "Body"})
 	started := make(chan struct{})
