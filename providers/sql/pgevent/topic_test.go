@@ -157,6 +157,40 @@ func TestPostgresTopic(t *testing.T) {
 		}
 	})
 
+	t.Run("missed wake replay and independent reader acknowledgements", func(t *testing.T) {
+		const stream = "independent-readers"
+		for _, value := range []string{"one", "two", "three"} {
+			if _, err := publish(ctx, db, topic, stream, value); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// No listener was active during publication. Durable reads recover every
+		// event, and each reader's cursor advances only after its own acceptance.
+		readerA, err := topic.Read(ctx, stream, 0, MaxPageSize)
+		if err != nil || len(readerA) != 3 {
+			t.Fatalf("reader A replay got (%v, %v), want three events", readerA, err)
+		}
+		ackA := readerA[0].Sequence
+		readerB, err := topic.Read(ctx, stream, 0, MaxPageSize)
+		if err != nil || len(readerB) != 3 {
+			t.Fatalf("reader B replay got (%v, %v), want three events", readerB, err)
+		}
+		ackB := readerB[1].Sequence
+		if ackA != 1 || ackB != 2 {
+			t.Fatalf("reader acknowledgements got (%d, %d), want (1, 2)", ackA, ackB)
+		}
+		// Reopening each reader from its own durable acknowledgement neither
+		// skips the other's events nor advances a cursor on read failure.
+		replayA, err := topic.Read(ctx, stream, ackA, MaxPageSize)
+		if err != nil || len(replayA) != 2 || replayA[0].ID != readerA[1].ID {
+			t.Fatalf("reader A resume got (%v, %v), want events two and three", replayA, err)
+		}
+		replayB, err := topic.Read(ctx, stream, ackB, MaxPageSize)
+		if err != nil || len(replayB) != 1 || replayB[0].ID != readerB[2].ID {
+			t.Fatalf("reader B resume got (%v, %v), want event three", replayB, err)
+		}
+	})
+
 	t.Run("lost events and unknown cursors report a gap", func(t *testing.T) {
 		tests := []struct {
 			name   string

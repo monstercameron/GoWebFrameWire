@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -31,9 +30,6 @@ import (
 )
 
 func TestCommitAcrossTwoPools(t *testing.T) {
-	if os.Getenv("WIRE_TEST_RESTORE") == "1" && os.Getenv("WIRE_POSTGRES_DSN") == "" {
-		t.Fatal("restore drill requires WIRE_POSTGRES_DSN for a disposable cluster")
-	}
 	dsn := pgtest.DSN(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()

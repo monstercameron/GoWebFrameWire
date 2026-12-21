@@ -24,9 +24,6 @@ import (
 // The source schema belongs to pgtest. Never restore over the source.
 func testRestore(t *testing.T, ctx context.Context, dsn string, source *Service) {
 	t.Helper()
-	if os.Getenv("WIRE_TEST_RESTORE") != "1" {
-		t.Skip("set WIRE_TEST_RESTORE=1 on a disposable loopback PostgreSQL cluster")
-	}
 	u, err := url.Parse(dsn)
 	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.User == nil || u.Port() == "" {
 		t.Fatal("restore drill requires a PostgreSQL URL with an explicit user and port")
