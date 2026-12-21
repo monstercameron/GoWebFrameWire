@@ -5,8 +5,8 @@ go 1.28rc1
 require (
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/monstercameron/GoWebFrameWerks v1.14.2
-	github.com/monstercameron/GoWebFrameWire v0.1.0-draft.3.0.20261220232547-a56fe9de098c
+	github.com/monstercameron/GoWebFrameWerks v1.16.0
+	github.com/monstercameron/GoWebFrameWire v0.1.0-draft.3.0.20261221021408-b67667ede5df
 	modernc.org/sqlite v1.64.0
 )
 

@@ -39,6 +39,8 @@ Use `@main` for the latest merged development APIs. The native server wraps `htt
 
 The [fw adapter](docs/fw-adapter.md) validates application settings, reads protected HTTPS status and plans or applies reviewed SQL migrations. It builds separately so the Werks CLI and Wire root stay independent of the database drivers. Werks v1.15.0 integrates it through `fw check --wire`, `fw serve`, `fw status` and `fw migrate plan|apply` ([Werks PR #123](https://github.com/monstercameron/GoWebFrameWerks/pull/123)).
 
+The adapter also runs a configured host gateway with `fw serve --wire gateway.json --app /absolute/path/to/fw-wire`. The gateway has its own listener, fixed per-host origins, independent concurrency limits and optional private management probes. See the [gateway manifest and trust boundary](docs/fw-adapter.md#gateway-mode).
+
 The optional [MCP adapter](mcp/README.md) exposes selected Werks queries and actions through stateless Streamable HTTP. Actions require an independent human review page and application callbacks that check durable approval and commit the write safely.
 
 The [draft stream](draft/stream.go) delivers typed suggestions with backpressure and cancellation. The [feed editor example](examples/draftreview/) stages validated results for review and groups approved edits into one Werks undo command. Publishing requires a separate confirmation.
