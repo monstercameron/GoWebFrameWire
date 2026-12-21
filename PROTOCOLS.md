@@ -106,6 +106,8 @@ Validate W3C `traceparent`, bound and filter `tracestate`, drop untrusted baggag
 
 End spans on status, cancellation or drain. Link outbox and job attempts to the originating span. Export latency, time to first byte, active calls, queued bytes, quota rejections and terminal codes with bounded app, method, transport and outcome labels. Exclude payloads, caller IDs and trace IDs from labels.
 
+The Wire routed bridge also writes per-OPEN admission and terminal records. Each carries the outer request ID and a random connection ID, so concurrent calls on one upgraded request can be correlated without logging caller metadata or payloads. `Bridge.RevokeSession(grantID, revision)` closes all sockets for that credential revision after authoritative session revocation commits.
+
 ## Compression
 
 Choose one HTTP encoder per route, either the app or the ingress. The gateway passes encoded bodies through unchanged. Keep compression out of shared Go types and procedure signatures.

@@ -8,7 +8,10 @@ github.com/monstercameron/GoWebFrameWire
 
 It targets Go 1.28. The root uses the standard library and the published
 GoWebFrameWerks v1.16.0 module for first-party contracts and routed tunnel
-budget options. The native server
+budget, admission, completion and delivery-check options. Werks' RFC 8441
+server and proxy support is tested in
+[PR #148](https://github.com/monstercameron/GoWebFrameWerks/pull/148), separate
+from this released dependency pin. The native server
 imports Werks' handler, RPC and identity APIs. The portable HTTP chain uses
 only `net/http`. Keep third-party drivers, site tools and gRPC peers isolated.
 
