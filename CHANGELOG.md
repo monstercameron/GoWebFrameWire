@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0
+
+First tagged release for building applications. The APIs can still change before v1.
+
+- Require GoWebFrameWerks v1.16.0 and Go 1.28rc1 or newer.
+- Tag the root module as `v0.1.0` and the optional modules `mcp`, `providers/sql`, `providers/sql/mcpfeed`, `providers/s3` and `socket` as `<path>/v0.1.0`, so each can be fetched with `go get`.
+- Include everything since draft.42: application WebSockets over HTTP/2 Extended CONNECT, session revocation and per-OPEN trace logging in the tunnel, a local pressure soak with fuzz targets and a defensive review, and local budget and revocation evidence.
+
 ## 0.1.0-draft.42
 
 - Require GoWebFrameWerks v1.16.0. Carry per-socket and per-app byte budgets into the routed gRPC-WebSocket proxy so a stalled call is rejected while fast calls on the same connection keep moving, and record compressed browser message sizes in `PROTOCOLS.md`.
