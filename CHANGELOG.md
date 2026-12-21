@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-draft.41
+
+- Require GoWebFrameWerks v1.15.1. Coordinate readiness withdrawal and HTTP drain, and certify the htmx and HTMLeX profiles through a real proxy, including compressed responses and per-user isolation.
+- Add a compatibility workflow that tests Wire against exact Werks and Widgets refs.
+- Prove that a request is never replayed across the middleware chain, gateway or retry helper, and that middleware streams over HTTP/2.
+- Run the PostgreSQL restore drill in CI and extend outbox recovery tests. Cover MCP token audiences, the shared session lifecycle across two instances, interrupted draft streams, operator trace correlation, local budget measurements, trust-boundary checks, fuzz targets and connection-pressure tests.
+
 ## 0.1.0-draft.40
 
 - Add `pgcache.Cache.Run`, which polls every invalidation stream on a fixed interval so a replica with no live subscriber is stale for at most one interval plus a catch-up. Verify that bound on two PostgreSQL replicas, and verify single-use tool approvals across two pools.
