@@ -182,4 +182,6 @@ Start with the [Werks prerequisites and owners](docs/v1.md#a-fix-werks-first). T
 
 ## Documentation and support
 
+Production operators: see the [support matrix](docs/support-matrix.md), [public contracts](docs/contracts.md), and [operator runbooks](docs/runbooks/README.md). These records distinguish tested behavior from unqualified deployment paths.
+
 Run `go run -C site -tags production .` from the repo root to render [docs/api.md](docs/api.md) as static HTML. Open `site/dist/index.html`. The site builds in its own Go module. See [contributing](CONTRIBUTING.md), [support](SUPPORT.md), [security](SECURITY.md), [changelog](CHANGELOG.md) and the [MIT license](LICENSE).
