@@ -25,14 +25,8 @@ github.com/klauspost/compress v1.19.2 h1:hMRETovs/pu/dVWN7zIT1PGG8t509MwT6bO7XSi
 github.com/klauspost/compress v1.19.2/go.mod h1:cwPg85FWrGar70rWktvGQj8/hthj3wpl0PGDogxkrSQ=
 github.com/mattn/go-isatty v0.0.24 h1:tGZZoVgT/KiqK1c8ocVLeDS8BSWMRd47J3Lbz7vsReI=
 github.com/mattn/go-isatty v0.0.24/go.mod h1:nMCL3Zebbrt45jsMDgnfIwz6ydEQApk5oEI3HqDio6A=
-github.com/monstercameron/GoWebFrameWerks v1.16.0 h1:eRv9WmCuRNdXxOp7fhmwnx/swegFAkP/syTkFus7WeU=
-github.com/monstercameron/GoWebFrameWerks v1.16.0/go.mod h1:ncHcpfFbXy5aygAEO4xdnjtfwxqCnm3Rlelyx2uGDYc=
 github.com/monstercameron/GoWebFrameWerks v1.18.0 h1:YI52+uyk7vWZc12RPtHfY4Y+RJSFHA5c2u0GpiDt5q4=
 github.com/monstercameron/GoWebFrameWerks v1.18.0/go.mod h1:ncHcpfFbXy5aygAEO4xdnjtfwxqCnm3Rlelyx2uGDYc=
-github.com/monstercameron/GoWebFrameWire v0.1.1-0.20261221030811-a1ee0737cc10 h1:9vh32ltjOJOWG3IjUMKoiwLwiLCTNNJqQE9VBXh/xSU=
-github.com/monstercameron/GoWebFrameWire v0.1.1-0.20261221030811-a1ee0737cc10/go.mod h1:+raSsNLJw076W1/bcFQ4mofsDzt2Zo8JnZ2rHao0J/k=
-github.com/monstercameron/GoWebFrameWire v0.2.1-0.20261221034312-d0afb0ac7020 h1:EP+AInj2nf/5vnKWB7+MhQtiG7xx5+gJlqlFYi/3JWI=
-github.com/monstercameron/GoWebFrameWire v0.2.1-0.20261221034312-d0afb0ac7020/go.mod h1:nfajLNmnZ9ZbIbCSa9B1kB+XMCH22qyDX8ryzBYiaJY=
 github.com/monstercameron/GoWebFrameWire v0.2.1-0.20261221034511-7efa320afd12 h1:SBaN7PpNAhx0q7odCLVaDtYXy30s0xLVdvbI1xRwno8=
 github.com/monstercameron/GoWebFrameWire v0.2.1-0.20261221034511-7efa320afd12/go.mod h1:nfajLNmnZ9ZbIbCSa9B1kB+XMCH22qyDX8ryzBYiaJY=
 github.com/ncruces/go-strftime v1.1.0 h1:vtPmPWMkb539RGV9WpWT9EwJGvrOCKvMNI4obWL47Hk=

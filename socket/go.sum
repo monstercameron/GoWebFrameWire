@@ -1,6 +1,4 @@
 github.com/coder/websocket v1.8.14 h1:9L0p0iKiNOibykf283eHkKUHHrpG7f65OE3BhhO7v9g=
 github.com/coder/websocket v1.8.14/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=
-github.com/monstercameron/GoWebFrameWerks v1.14.2 h1:0AkRaUPiGXrphwafivxqzF2SlZXh9FPCcRTiSdv7Q7k=
-github.com/monstercameron/GoWebFrameWerks v1.14.2/go.mod h1:ncHcpfFbXy5aygAEO4xdnjtfwxqCnm3Rlelyx2uGDYc=
 github.com/monstercameron/GoWebFrameWerks v1.18.0 h1:YI52+uyk7vWZc12RPtHfY4Y+RJSFHA5c2u0GpiDt5q4=
 github.com/monstercameron/GoWebFrameWerks v1.18.0/go.mod h1:ncHcpfFbXy5aygAEO4xdnjtfwxqCnm3Rlelyx2uGDYc=
