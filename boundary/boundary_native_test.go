@@ -103,6 +103,25 @@ func TestNewRejectsOriginAndMalformedTrustedChainBeforeBody(t *testing.T) {
 	}
 }
 
+func FuzzCanonicalOrigin(f *testing.F) {
+	for _, seed := range []string{"https://example.test", "http://127.0.0.1:80", "https://user@example.test", "https://example.test/path", "file:///tmp/x", "https://[::1]:443"} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		if len(raw) > 4096 {
+			t.Skip()
+		}
+		got, err := canonicalOrigin(raw)
+		if err != nil {
+			return
+		}
+		again, err := canonicalOrigin(got)
+		if err != nil || again != got {
+			t.Fatalf("canonical origin %q changed to %q, %v", got, again, err)
+		}
+	})
+}
+
 func TestNewCredentialedPreflightHasVaryAndExplicitPolicy(t *testing.T) {
 	mw, err := New(Config{
 		Hosts: []string{"feed.example.test"}, PublicOrigins: []string{"https://feed.example.test"},

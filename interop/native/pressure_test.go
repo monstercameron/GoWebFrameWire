@@ -15,7 +15,101 @@ import (
 const (
 	pressureSlowMethod = "/interop.Pressure/Slow"
 	pressureFastMethod = "/interop.Pressure/Fast"
+	pressureFeedMethod = "/interop.Pressure/Feed"
 )
+
+type pressureCursor struct{ After uint64 }
+
+type pressureEvent struct{ Cursor uint64 }
+
+func TestGRPCWSSubscriptionIdleActiveAndRestartRecovery(t *testing.T) {
+	started := make(chan uint64, 4)
+	stopped := make(chan uint64, 4)
+	newServer := func() *httptest.Server {
+		srv := grpcws.NewServer()
+		grpcws.RegisterServerStream(srv, pressureFeedMethod, typedJSONCodec[pressureCursor]{}, typedJSONCodec[pressureEvent]{}, func(ctx context.Context, req pressureCursor, w *grpcws.ServerStreamWriter[pressureEvent]) error {
+			started <- req.After
+			defer func() { stopped <- req.After }()
+			if req.After != 0 {
+				if err := w.Send(pressureEvent{Cursor: req.After + 1}); err != nil {
+					return err
+				}
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		return httptest.NewServer(srv)
+	}
+	dial := func(ctx context.Context, front *httptest.Server) *grpcws.Client {
+		t.Helper()
+		client, err := grpcws.Dial(ctx, "ws"+front.URL[len("http"):]+"/_fw/grpc-ws")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	front := newServer()
+	client := dial(ctx, front)
+	idleCtx, stopIdle := context.WithCancel(ctx)
+	_, err := grpcws.OpenServerStream(idleCtx, client, pressureFeedMethod, pressureCursor{}, typedJSONCodec[pressureCursor]{}, typedJSONCodec[pressureEvent]{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeCtx, stopActive := context.WithCancel(ctx)
+	active, err := grpcws.OpenServerStream(activeCtx, client, pressureFeedMethod, pressureCursor{After: 40}, typedJSONCodec[pressureCursor]{}, typedJSONCodec[pressureEvent]{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		select {
+		case <-started:
+		case <-ctx.Done():
+			t.Fatal("subscriptions did not start")
+		}
+	}
+	event, err := active.Recv()
+	if err != nil || event.Cursor != 41 {
+		t.Fatalf("got event %#v, %v; want cursor 41", event, err)
+	}
+	select {
+	case stoppedCursor := <-stopped:
+		if stoppedCursor == 0 {
+			t.Fatal("idle subscription stopped before cancellation")
+		}
+	default:
+	}
+
+	// A restart drops the socket. Reconnect and resume with the last
+	// application-acknowledged cursor; the replacement backend returns 42.
+	front.Close()
+	_ = client.Close()
+	stopIdle()
+	stopActive()
+	for range 2 {
+		select {
+		case <-stopped:
+		case <-ctx.Done():
+			t.Fatal("handlers did not stop after backend restart")
+		}
+	}
+
+	front = newServer()
+	t.Cleanup(front.Close)
+	client = dial(ctx, front)
+	t.Cleanup(func() { _ = client.Close() })
+	resumed, err := grpcws.OpenServerStream(ctx, client, pressureFeedMethod, pressureCursor{After: event.Cursor}, typedJSONCodec[pressureCursor]{}, typedJSONCodec[pressureEvent]{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := resumed.Recv()
+	if err != nil || recovered.Cursor != 42 {
+		t.Fatalf("recovered event = %#v, %v; want cursor 42", recovered, err)
+	}
+	_ = resumed.Close()
+}
 
 // TestGRPCWSPressureUsesCreditsAndIsolatesStreams exercises real v1.14.2
 // tunnel dispatch and queue accounting with two calls on one WebSocket.

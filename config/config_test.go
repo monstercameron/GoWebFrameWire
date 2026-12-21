@@ -139,6 +139,21 @@ func FuzzDecode(f *testing.F) {
 	})
 }
 
+func FuzzParseSecretRef(f *testing.F) {
+	for _, seed := range []string{"env:DB_PASSWORD", "file:C:/secrets/key", "", "env:", "env:A:B", "vault:secret", "env:\x00"} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, input string) {
+		if len(input) > maxDocumentBytes {
+			t.Skip()
+		}
+		ref, err := parseSecretRef(input)
+		if err == nil && (ref.Source == "" || ref.Name == "") {
+			t.Fatalf("accepted incomplete secret reference %#v", ref)
+		}
+	})
+}
+
 func ExampleDecode() {
 	c, err := Decode(strings.NewReader(`{"drainDelay":"2s","secrets":{"database":"env:DATABASE_URL"}}`))
 	if err != nil {

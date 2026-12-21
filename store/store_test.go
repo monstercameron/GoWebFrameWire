@@ -19,6 +19,19 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/db"
 )
 
+func FuzzVerifyCursor(f *testing.F) {
+	f.Add("")
+	f.Add("not-a-cursor")
+	f.Add("eyJ2IjoxfQ")
+	f.Fuzz(func(t *testing.T, raw string) {
+		if len(raw) > 8192 {
+			t.Skip()
+		}
+		reader := testReader(t)
+		_, _ = reader.verify(Cursor(raw), Scope{Tenant: "tenant", Principal: "principal"})
+	})
+}
+
 func TestCursorSizeAndCanonicalEncoding(t *testing.T) {
 	r := testReader(t)
 	scope := Scope{Tenant: "t", Principal: "p"}

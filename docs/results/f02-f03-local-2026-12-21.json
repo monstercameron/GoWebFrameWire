@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-21",
+  "host": {
+    "os": "windows",
+    "arch": "arm64",
+    "go": "go1.28rc1",
+    "module_workspaces": "GOWORK=off",
+    "race_detector": "not run: unsupported on windows/arm64"
+  },
+  "f02_pressure": {
+    "command": "go test -count=1 -run '^TestGRPCWSPressureUsesCreditsAndIsolatesStreams$' -v .",
+    "module": "interop/native",
+    "result": "PASS",
+    "test_elapsed": "0.01s",
+    "package_elapsed": "0.248s",
+    "raw_observations": {
+      "real_transport": "loopback HTTP/1.1 WebSocket tunnel",
+      "concurrent_calls_on_one_socket": 2,
+      "slow_stream_retains_payload_credit": true,
+      "fast_stream_progresses_while_slow_stream_is_stalled": true,
+      "bounded_budget_rejects_overflow": true,
+      "reset_releases_credit_and_fast_stream_recovers": true,
+      "call_cancellation_releases_credit": true,
+      "socket_disconnect_releases_credit_and_cancels_handler": true,
+      "per_socket_memory_measurement": "unavailable: Werks v1.14.2 exposes app queue counters, not per-socket memory counters"
+    },
+    "not_exercised": [
+      "reference scale of 500 idle connections and up to 4,000 active streams",
+      "production rolling restart across two app instances and ingress",
+      "database interruption and recovery",
+      "per-socket memory measurement",
+      "24-hour soak and three reference runs",
+      "production ingress and two-instance topology"
+    ],
+    "subscription_restart_fixture": {
+      "command": "go test -count=1 -run '^TestGRPCWSSubscriptionIdleActiveAndRestartRecovery$' -v .",
+      "module": "interop/native",
+      "result": "PASS",
+      "test_elapsed": "0.01s",
+      "observations": [
+        "idle and active subscriptions shared a real WebSocket",
+        "active subscription delivered cursor 41 while idle subscription remained open",
+        "backend HTTP server restart canceled both old handlers",
+        "new WebSocket resumed from acknowledged cursor 41 and returned cursor 42"
+      ],
+      "limits": "synthetic single-process loopback restart; no ingress, second app instance, latency distribution, RSS, per-socket allocation, database recovery or long soak"
+    }
+  },
+  "f03_fuzz": [
+    {"target":"config.FuzzDecode","duration":"10s","executions":139676,"result":"PASS"},
+    {"target":"config.FuzzParseSecretRef","duration":"10s","executions":450089,"result":"PASS"},
+    {"target":"store.FuzzVerifyCursor","duration":"10s","executions":105159,"result":"PASS"},
+    {"target":"compresshttp.FuzzParseAcceptEncoding","duration":"10s","executions":118680,"result":"PASS"},
+    {"target":"compresshttp.FuzzDecodeRequestExclusions","duration":"10s","executions":29451,"result":"PASS"},
+    {"target":"boundary.FuzzCanonicalOrigin","duration":"10s","executions":204731,"result":"PASS"},
+    {"target":"gateway.FuzzGatewayHost","duration":"10s","executions":163871,"result":"PASS"},
+    {"target":"trace.FuzzExtract","duration":"10s","executions":255215,"result":"PASS"},
+    {"target":"internal/check.FuzzParseModuleDirectives","duration":"10s","executions":16486,"result":"PASS"},
+    {"target":"mcp.FuzzParseApprovalPageBase","duration":"10s","executions":133766,"result":"PASS"},
+    {"target":"interop/native.FuzzPinnedGRPCWSFramePayloadDecoders","duration":"10s","executions":67534,"result":"PASS"}
+  ],
+  "fuzz_command_options": "go test -run='^$' -fuzz='<target>' -fuzztime=10s -parallel=1; GOWORK=off; GOTOOLCHAIN=go1.28rc1",
+  "fuzz_crash_inputs": 0,
+  "fuzz_limitations": "Local fuzz cache was not committed because no failing/minimized regression input was found. Ten-second runs are not release qualification."
+}
