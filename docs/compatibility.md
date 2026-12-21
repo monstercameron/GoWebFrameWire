@@ -34,7 +34,7 @@ stream or two-instance deployment has passed. Those checks require the feed
 template and integration tracked by [Werks #95](https://github.com/monstercameron/GoWebFrameWerks/issues/95).
 
 The `v0.1.0-draft.3` tag provides `wire.Chain`. The development server uses
-Werks v1.14.2. The [contract fixtures](upstream-fixtures.md) distinguish
+Werks v1.15.1. The [contract fixtures](upstream-fixtures.md) distinguish
 tested hooks from integration work still required. The [native peer](../interop/native/)
 and [browser ingress](../interop/ingress/) test separate transport paths.
 Passing both does not establish end-to-end feed delivery.

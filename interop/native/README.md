@@ -2,7 +2,7 @@
 
 This nested module probes the native gRPC side of A03 using the application
 types from `GoWebFrameWerks/examples/06-fullstack-rpc-ssr/shared`. The pinned
-dependencies are GoWebFrameWerks v1.14.2, grpc-go v1.75.1 and protobuf v1.36.6.
+dependencies are GoWebFrameWerks v1.15.1, grpc-go v1.75.1 and protobuf v1.36.6.
 The protobuf fixture uses grpc-go's generated interop test service.
 The Go module declares Go 1.28rc1. The parent Wire module remains free of
 third-party dependencies.
@@ -64,6 +64,14 @@ nested module. Application feed types continue to use the JSON fixture.
 `TestGRPCWSTunnelSharesNativeFeedPeer` compares the same feed query and bidirectional events over native h2c and the Werks HTTP/1.1 WebSocket proxy. It verifies half-close, trailers and InvalidArgument. The proxy sends `application/grpc` without a subtype, so this isolated JSON-only test peer uses `grpc.ForceServerCodec(jsonCodec{})`. Mixed JSON and protobuf services need explicit codec negotiation.
 
 The [browser fixture](../ingress/) sends a typed unary call over two HTTP/2 Extended CONNECT hops with a separate binary codec. Production authorization parity and browser protobuf interoperability remain open.
+
+`TestPreviousBuildClientAgainstCurrentWerksServer` launches a separate client
+module pinned to Werks v1.13.1 against the current v1.15.1 server. This records
+compatibility for the v1 framing and a unary shared method; it does not claim
+schema compatibility after an application changes its message types.
+The native Werks server still accepts HTTP/1.1 Upgrade only. The separate
+browser ingress probe proves two-hop Extended CONNECT using its own compatible
+fixture; Werks #94 remains the blocker for that protocol on the native server.
 
 ## Queue pressure
 
