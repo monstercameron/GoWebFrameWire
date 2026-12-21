@@ -218,7 +218,7 @@ jobs:
 
   feed-acceptance:
     name: Generated feed A and B against PostgreSQL
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:17
