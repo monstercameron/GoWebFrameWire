@@ -13,9 +13,9 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/identity"
 	"github.com/monstercameron/GoWebFrameWire/operator"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 type liveCredentialKey struct{}

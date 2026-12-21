@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/identity"
 	"github.com/monstercameron/GoWebFrameWire/operator"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 type browserSession struct{}

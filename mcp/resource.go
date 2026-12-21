@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/identity"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 // ResourceConfig binds one MCP endpoint to its OAuth resource identity and

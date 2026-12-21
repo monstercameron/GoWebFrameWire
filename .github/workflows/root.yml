@@ -189,15 +189,16 @@ jobs:
           WIRE_PRESSURE_DURATION: 30s
           WIRE_PRESSURE_SIZES: 2
           WIRE_PRESSURE_RESULTS: ${{ runner.temp }}/wire-pressure-ci.json
-        run: go test -count=1 -run '^TestWireLocalPressureSoak$' -v .
+        run: go test -count=1 -run '^TestWireLocalPressureSoak$' -v ./wire
       - name: Install the public module in a fresh consumer
         shell: bash
         run: |
           mkdir "$RUNNER_TEMP/consumer"
-          cp chain_test.go "$RUNNER_TEMP/consumer/"
+          cp wire/chain_test.go "$RUNNER_TEMP/consumer/"
           cd "$RUNNER_TEMP/consumer"
           go mod init example.com/consumer
-          go get github.com/monstercameron/GoWebFrameWire
+          export GOPROXY=direct GOSUMDB=off
+          go get github.com/monstercameron/GoWebFrameWire/wire@${{ github.sha }}
           go mod tidy
           go mod verify
           go list -m all

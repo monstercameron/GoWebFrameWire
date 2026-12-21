@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0
+
+Breaking: the `wire` package moved out of the repository root.
+
+- Import `github.com/monstercameron/GoWebFrameWire/wire` instead of `github.com/monstercameron/GoWebFrameWire`. The package name and every identifier are unchanged, so only the import path changes. The repository root now holds only `go.mod`, documentation and `VERSION`.
+- The `mcp`, `providers/sql`, `providers/sql/mcpfeed` and `providers/s3` modules and the console example import the new path and pin one Wire commit.
+- Add `fw serve` gateway mode, a single-process rehearsal of two isolated Werks apps, and a PostgreSQL crash-and-recovery test with two readers.
+
+To migrate, replace the import path, then run `go get github.com/monstercameron/GoWebFrameWire/wire@v0.2.0` and `go mod tidy`.
+
 ## 0.1.0
 
 First tagged release for building applications. The APIs can still change before v1.

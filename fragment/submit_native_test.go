@@ -16,11 +16,11 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/fragment"
 	"github.com/monstercameron/GoWebFrameWire/htmlex"
 	"github.com/monstercameron/GoWebFrameWire/htmx"
 	"github.com/monstercameron/GoWebFrameWire/identity"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 	"github.com/monstercameron/GoWebFrameWire/wiretest"
 )
 

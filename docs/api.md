@@ -1,6 +1,6 @@
 # GoWebFrameWire API proposal
 
-Design draft. These are proposed Go declarations for discussion. The first tag includes wire.Chain. See the [development example](../example_native_test.go) for implemented server calls. Each section names its package. Opaque types stand for implementation details.
+Design draft. These are proposed Go declarations for discussion. The first tag includes wire.Chain. See the [development example](../wire/example_native_test.go) for implemented server calls. Each section names its package. Opaque types stand for implementation details.
 
 ## Server lifecycle
 
@@ -66,7 +66,7 @@ func Invoke[In, Out any](ctx context.Context, reg Registrar, proc Procedure[In, 
 
 Package wire. The development server accepts query and action handlers through WithProcedure or WithPublicProcedure. Its Unary constraint combines rpc.Procedure with a typed Call. New builds a private Werks binding. Use `app.New(mux, s.SSROptions()...)` before other render setup hooks and `s.Binding()` with rpc.Invoke. Protected operations use identity.NewOperation(proc.Name()). Public handlers receive no principal. WithMethod and WithStreamMethod remain proposed.
 
-Werks v1.15.1 passes the registry alone into rendering, which loses the binding needed to resolve shared declarations. It also marks only GET renders as read-only. SSROptions restores the active binding and read-only dispatch through app.WithSetup. Queries inherit verified identity, peer and request ID through the context. Raw credentials are excluded from the synthetic render request. Wrap independently refuses RPC actions on GET and HEAD. Keep the adapter until Werks passes the binding and marks every render read-only. See the [buffered, HEAD and deferred render tests](../render_dispatch_native_test.go).
+Werks v1.15.1 passes the registry alone into rendering, which loses the binding needed to resolve shared declarations. It also marks only GET renders as read-only. SSROptions restores the active binding and read-only dispatch through app.WithSetup. Queries inherit verified identity, peer and request ID through the context. Raw credentials are excluded from the synthetic render request. Wrap independently refuses RPC actions on GET and HEAD. Keep the adapter until Werks passes the binding and marks every render read-only. See the [buffered, HEAD and deferred render tests](../wire/render_dispatch_native_test.go).
 
 ```go
 func WithRegistry(contract *rpc.Registry) Option
@@ -87,7 +87,7 @@ BindAdmission validates an exact protected declaration at startup. Use the retur
 
 Mount FormHandler(proc.Name) at the Werks form endpoint. Serve streams and uploads at /_fw/rpc/<name> inside Wrap. The wrapper admits those paths before parsing, holds concurrency until the response ends and cancels at credential expiry. Do not rewrite a different URL into the RPC path after Wrap or mount the binding directly outside Wire.
 
-Set rpc.WithMaxUploadBytes and rpc.WithMaxUploadMemory at declaration. The memory threshold controls file spooling. Allow extra memory for fields and metadata. Set Go's process-wide `GODEBUG=multipartmaxparts=64` at startup for a 64-part ceiling. Share a Werks concurrency limiter across handlers using one spool volume. Budget at least the maximum body size times simultaneous uploads for file content, plus filesystem overhead. Use a dedicated temporary volume for a hard disk quota. Wire does not impose independent per-route part or disk limits. The [spooling test](../upload_bounds_native_test.go) exercises overflow, contention, and cleanup.
+Set rpc.WithMaxUploadBytes and rpc.WithMaxUploadMemory at declaration. The memory threshold controls file spooling. Allow extra memory for fields and metadata. Set Go's process-wide `GODEBUG=multipartmaxparts=64` at startup for a 64-part ceiling. Share a Werks concurrency limiter across handlers using one spool volume. Budget at least the maximum body size times simultaneous uploads for file content, plus filesystem overhead. Use a dedicated temporary volume for a hard disk quota. Wire does not impose independent per-route part or disk limits. The [spooling test](../wire/upload_bounds_native_test.go) exercises overflow, contention, and cleanup.
 
 ## Shared methods
 
@@ -182,7 +182,7 @@ type Config struct {
 func New(cfg Config) (func(http.Handler) http.Handler, error)
 ```
 
-The validated external host becomes r.Host. RemoteAddr retains the direct socket address. Use app.PeerFrom for the resolved client and identity.From for the authenticated principal. Access logs include peer_source and external_origin after validation. LogClientIP opts into recording the resolved address. The [trusted peer tests](../peer_native_test.go) compare HTTP and RPC identity, logging and PerClient quota keys.
+The validated external host becomes r.Host. RemoteAddr retains the direct socket address. Use app.PeerFrom for the resolved client and identity.From for the authenticated principal. Access logs include peer_source and external_origin after validation. LogClientIP opts into recording the resolved address. The [trusted peer tests](../wire/peer_native_test.go) compare HTTP and RPC identity, logging and PerClient quota keys.
 
 ## Request policies
 
@@ -280,7 +280,7 @@ Expected audiences come from trusted startup configuration. Wrap, tunnel handsha
 
 NewCredential copies only Cookie and Authorization. Reject duplicate or ambiguous configured credentials before use. Header returns a defensive copy. A cookie adapter can build a request with those headers and the caller context for CookieCodec.VerifyRequest. A worker calls Server.Authenticate with its own short-lived service credential and configured audience. It returns a verified context only on allow. Jobs never deserialize a principal from a payload.
 
-The [worker credential example](../worker_identity_native_test.go) sends an opaque bearer token to a protected HTTPS receiver. The application looks up the token digest and verifies the issuer, audience and expiry before checking the service subject and scope. The immutable in-memory grants are a test fixture. A deployed provider must consult current revocation and authorization state. See the [two-pool session test](../providers/sql/pgsession/) for shared cookie revocation.
+The [worker credential example](../wire/worker_identity_native_test.go) sends an opaque bearer token to a protected HTTPS receiver. The application looks up the token digest and verifies the issuer, audience and expiry before checking the service subject and scope. The immutable in-memory grants are a test fixture. A deployed provider must consult current revocation and authorization state. See the [two-pool session test](../providers/sql/pgsession/) for shared cookie revocation.
 
 GrantID identifies the session or grant. Revision tracks membership and permission changes. Delegate requires a live verified user, resolves a server-managed grant through the configured Delegator and narrows rights and expiry. Verify the same issuer, subject and tenant, require a verified client and set Delegated on the returned child context. Never let nested calls clear delegation. A first-party client ID alone does not imply delegation. MCP and in-app assistant dispatch must require delegated contexts.
 

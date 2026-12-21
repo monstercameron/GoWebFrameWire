@@ -11,7 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	wire "github.com/monstercameron/GoWebFrameWire"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 func TestNewRejectsInvalidConfigWithoutStarting(t *testing.T) {

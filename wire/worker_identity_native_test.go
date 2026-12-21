@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/identity"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 // The application owns issuance and the authoritative records. Only the

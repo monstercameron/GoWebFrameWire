@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	wire "github.com/monstercameron/GoWebFrameWire"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 func responseControllerMiddleware(next http.Handler) http.Handler {

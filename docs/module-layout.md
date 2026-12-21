@@ -69,13 +69,13 @@ consumer dependency.
 On Windows ARM64 with Go 1.28rc1 and an empty module cache, bare `go get`
 selected `v0.1.0-draft.3` via the default proxy. A consumer ran `wire.Chain`,
 verified its response header and returned HTTP 204. CI repeats the public
-installation in an external module. For the same test, copy `chain_test.go`
+installation in an external module. For the same test, copy `wire/chain_test.go`
 to a fresh directory and run the following commands.
 
 ```sh
 export GOWORK=off
 go mod init example.com/consumer
-go get github.com/monstercameron/GoWebFrameWire
+go get github.com/monstercameron/GoWebFrameWire/wire
 go mod tidy
 go mod verify
 go list -m all

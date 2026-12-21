@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/identity"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 func admissionTestOperation(t *testing.T, name string) identity.Operation {
