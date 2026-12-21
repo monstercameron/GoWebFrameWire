@@ -90,7 +90,7 @@ func TestBrowser(t *testing.T) {
 type browserAuthenticator struct{}
 
 func (browserAuthenticator) Authenticate(context.Context, identity.Credential, string) (identity.Principal, identity.Outcome) {
-	return identity.Principal{Subject: "browser-user", Tenant: "tenant-a", Issuer: "wire-ingress-test", Audience: "wire-test", ExpiresAt: time.Now().Add(time.Minute)}, identity.Allow()
+	return identity.Principal{Subject: "browser-user", Tenant: "tenant-a", Issuer: "wire-ingress-test", Audience: "wire-test", GrantID: "browser-grant", Revision: 1, ExpiresAt: time.Now().Add(time.Minute)}, identity.Allow()
 }
 
 func runWireBridgeBrowser(t *testing.T, ctx context.Context, wasm string) {
