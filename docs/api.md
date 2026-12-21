@@ -156,11 +156,11 @@ func (g *Gateway) Ready(ctx context.Context) error
 func (g *Gateway) Shutdown(ctx context.Context) error
 ```
 
-Supply a fast, cancellation-aware readiness snapshot for each host and a separate Werks limiter per app. A missing route or failed check returns 503. Transport errors return 502. `Ready` succeeds when at least one app is ready and admission is open. Mount it on a separate management listener with a bounded context. `Shutdown` stops admission and waits for active requests, including HTTP/1.1 upgrades. A canceled drain context cancels the remaining requests. The caller also shuts down the listener.
+Supply a fast, cancellation-aware readiness snapshot for each host and a separate Werks limiter per app. A missing route or failed check returns 503. Transport errors return 502. `Ready` succeeds when at least one app is ready and admission is open. Mount it on a separate management listener with a bounded context. `Shutdown` stops admission and waits for active requests, including HTTP/1.1 upgrades and CONNECT tunnels. A canceled drain context cancels the remaining requests. The caller also shuts down the listener.
 
 Only trust explicit proxy prefixes whose operators replace incoming forwarding headers. Each trusted proxy must send `X-Forwarded-For`. Werks resolves the client, host and scheme before Wire rebuilds the forwarded headers. Configure the app to trust the gateway's direct address. Do not grant access based on custom identity headers.
 
-[Two-hop TLS HTTP/2 tests](../gateway/http2_native_test.go) verify framed bytes, response trailers and stream cancellation. [Upgrade tests](../gateway/upgrade_native_test.go) cover HTTP/1.1. CONNECT receives 501. Keep RFC 8441 traffic on a separate verified path until the gateway supports it.
+[Two-hop TLS HTTP/2 tests](../gateway/http2_native_test.go) verify framed bytes, response trailers and stream cancellation. [Upgrade tests](../gateway/upgrade_native_test.go) cover HTTP/1.1. CONNECT uses HTTP/1.1 hijacking and dials only the route's configured upstream; its authority selects the configured public host and is passed upstream as opaque data. HTTP/2 Extended CONNECT returns 501 because this handler does not expose the required bidirectional stream.
 
 Wire delegates peer resolution to Werks v1.14.2 app.ResolvePeer. Use wire.WithBoundary to validate the incoming host and public origin before authentication and routing. Integrated boundary denials get request IDs and completion logs. Use boundary.New outside Wrap for independent composition if you handle rejected requests separately. Choose one installation.
 
@@ -749,7 +749,7 @@ Return the upload ID and signed PUT instructions only to the authorized caller. 
 
 An intent belongs to one audience, tenant, issuer, subject, client, grant and revision. The repository must atomically reject expired or cleanup-claimed intents and duplicate completions. Run `Cleanup` periodically. Each call leases one bounded batch of abandoned uploads, and deletion must be idempotent. A provider must also handle late writes already in flight when a URL expires.
 
-A signed URL is a bearer capability. Never log it. A changed grant prevents new links for the prior scope. Existing links can remain usable until expiry, capped at the issuing principal's deadline. The [local HTTPS test](../object/http_test.go) verifies constrained PUTs and pinned downloads after an overwrite. Deployment still requires a compatible object-store provider.
+A signed URL is a bearer capability. Never log it. A changed grant prevents new links for the prior scope. Existing links can remain usable until expiry, capped at the issuing principal's deadline. The [local HTTPS test](../object/http_test.go) verifies constrained PUTs and pinned downloads after an overwrite. The optional [S3 module](../providers/s3/README.md) provides a MinIO-compatible signer and requires bucket versioning.
 
 ## Errors and status codes
 

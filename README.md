@@ -49,7 +49,7 @@ Use [`socket.Handler`](socket/socket.go) on a dedicated application path. Set `P
 
 ## Host routing on main
 
-Use [`gateway.New`](docs/api.md#host-routing) on a separate listener to host multiple apps. Each host gets its own fixed origin, readiness callback and optional Werks concurrency limiter. Call `g.Shutdown(ctx)` to drain traffic, including HTTP/1.1 upgrades. HTTP/2 Extended CONNECT remains unsupported on this hop.
+Use [`gateway.New`](docs/api.md#host-routing) on a separate listener to host multiple apps. Each host gets its own fixed origin, readiness callback and optional Werks concurrency limiter. Call `g.Shutdown(ctx)` to drain traffic, including HTTP/1.1 upgrades and CONNECT tunnels. CONNECT dials only the configured upstream and forwards its authority as opaque application data. HTTP/2 Extended CONNECT remains unsupported on this hop.
 
 ## Outbound calls and compression on main
 
@@ -85,7 +85,7 @@ For private pages, use [`render.WithPrivateScope`](render/scope_native.go) with 
 
 ## Signed uploads on main
 
-Use [`object.New`](docs/api.md#file-storage) with an application-supplied signer, a [PostgreSQL repository](providers/sql/README.md#postgresql-upload-metadata) or equivalent, and a resource authorizer. Start a create-only PUT, verify the stored size, media type and version with `Complete`, and issue downloads for that version only. Run `Cleanup` from a bounded worker. The [HTTPS fixture](object/http_test.go) demonstrates the provider contract. A production object-store signer is still required.
+Use [`object.New`](docs/api.md#file-storage) with the [S3 provider](providers/s3/README.md), a [PostgreSQL repository](providers/sql/README.md#postgresql-upload-metadata) or equivalent, and a resource authorizer. Start a create-only PUT, verify the stored size, media type and version with `Complete`, and issue downloads for that version only. Run `Cleanup` from a bounded worker. The [HTTPS fixture](object/http_test.go) demonstrates the provider contract; the S3 module has a real MinIO integration test.
 
 ## SQL pagination on main
 
