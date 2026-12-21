@@ -2,6 +2,9 @@ package mcp
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -297,4 +300,125 @@ func TestProtectRejectsInvalidConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+// signedResourceAuthenticator is an app-owned verifier fixture. It validates
+// the signed claims before projecting them into Wire's single-audience
+// Principal, so a multi-audience token cannot be hidden by that projection.
+type signedResourceAuthenticator struct{ key []byte }
+
+type resourceClaims struct {
+	Issuer   string   `json:"iss"`
+	Audience []string `json:"aud"`
+	Subject  string   `json:"sub"`
+	Tenant   string   `json:"tenant"`
+	Client   string   `json:"client"`
+	Grant    string   `json:"grant"`
+	Expiry   int64    `json:"exp"`
+}
+
+func (a signedResourceAuthenticator) Authenticate(_ context.Context, credential identity.Credential, audience string) (identity.Principal, identity.Outcome) {
+	parts := strings.Split(strings.TrimPrefix(credential.Header().Get("Authorization"), "Bearer "), ".")
+	if len(parts) != 2 {
+		return identity.Principal{}, identity.Unauthenticated()
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return identity.Principal{}, identity.Unauthenticated()
+	}
+	signature, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return identity.Principal{}, identity.Unauthenticated()
+	}
+	mac := hmac.New(sha256.New, a.key)
+	_, _ = mac.Write([]byte(parts[0]))
+	if !hmac.Equal(signature, mac.Sum(nil)) {
+		return identity.Principal{}, identity.Unauthenticated()
+	}
+	var claims resourceClaims
+	if err := json.Unmarshal(payload, &claims); err != nil || len(claims.Audience) != 1 || claims.Audience[0] != audience || claims.Expiry <= time.Now().Unix() {
+		return identity.Principal{}, identity.Unauthenticated()
+	}
+	return identity.Principal{
+		Subject: claims.Subject, Tenant: claims.Tenant, ClientID: claims.Client,
+		Issuer: claims.Issuer, Audience: claims.Audience[0], GrantID: claims.Grant,
+		Revision: 1, Delegated: true, ExpiresAt: time.Unix(claims.Expiry, 0),
+	}, identity.Allow()
+}
+
+func TestProtectEnforcesSignedExactAudienceForSameIssuerAndHost(t *testing.T) {
+	key := []byte("test-only-resource-signing-key")
+	server, err := wire.New(wire.WithAuthenticator(testResource, signedResourceAuthenticator{key: key}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := server.Shutdown(context.Background()); err != nil {
+			t.Errorf("wire.Shutdown: %v", err)
+		}
+	})
+	u, _ := url.Parse(testResource)
+	var calls int
+	handler, err := protect(ResourceConfig{
+		URL: u, ApplicationAudience: "https://mcp.example.test/app", Issuers: []string{"https://auth.example.test"},
+		Origins: []string{"https://app.example.test"},
+	}, server, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingress := httptest.NewTLSServer(handler)
+	t.Cleanup(ingress.Close)
+	for _, tc := range []struct {
+		name      string
+		audiences []string
+		issuer    string
+		expiry    time.Time
+		want      int
+	}{
+		{name: "intended MCP resource", audiences: []string{testResource}, issuer: "https://auth.example.test", expiry: time.Now().Add(time.Minute), want: http.StatusNoContent},
+		{name: "same issuer and host application audience", audiences: []string{"https://mcp.example.test/app"}, issuer: "https://auth.example.test", expiry: time.Now().Add(time.Minute), want: http.StatusUnauthorized},
+		{name: "dual audience rejected before projection", audiences: []string{testResource, "https://mcp.example.test/app"}, issuer: "https://auth.example.test", expiry: time.Now().Add(time.Minute), want: http.StatusUnauthorized},
+		{name: "expired token", audiences: []string{testResource}, issuer: "https://auth.example.test", expiry: time.Now().Add(-time.Minute), want: http.StatusUnauthorized},
+		{name: "untrusted issuer", audiences: []string{testResource}, issuer: "https://other.example.test", expiry: time.Now().Add(time.Minute), want: http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			token := signResourceToken(t, key, resourceClaims{
+				Issuer: tc.issuer, Audience: tc.audiences, Subject: "alice", Tenant: "tenant-a",
+				Client: "client-a", Grant: "grant-a", Expiry: tc.expiry.Unix(),
+			})
+			req, err := http.NewRequest(http.MethodPost, ingress.URL+"/mcp", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Host = "mcp.example.test"
+			req.Header.Set("Origin", "https://app.example.test")
+			req.Header.Set("Authorization", "Bearer "+token)
+			response, err := ingress.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response.Body.Close()
+			if response.StatusCode != tc.want {
+				t.Fatalf("status = %d, want %d", response.StatusCode, tc.want)
+			}
+		})
+	}
+	if calls != 1 {
+		t.Fatalf("downstream calls = %d, want only the intended audience", calls)
+	}
+}
+
+func signResourceToken(t *testing.T, key []byte, claims resourceClaims) string {
+	t.Helper()
+	payload, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded := base64.RawURLEncoding.EncodeToString(payload)
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte(encoded))
+	return encoded + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }

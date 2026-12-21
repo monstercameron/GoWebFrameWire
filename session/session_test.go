@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,6 +19,120 @@ import (
 type user struct{ Subject string }
 
 type failingStore struct{ auth.SessionStore[user] }
+
+// sharedSessionStore models an application-owned store used by independent
+// instances. Production deployments should replace it with a durable store.
+type sharedSessionStore struct {
+	mu      sync.Mutex
+	entries map[string]auth.Session[user]
+	fail    bool
+}
+
+// appLifecycleAuthority is a test-only model of app-owned durable challenge
+// and refresh tables. Both instance handles share the same atomic authority.
+type appLifecycleAuthority struct {
+	mu         sync.Mutex
+	challenges map[string]time.Time
+	consumed   map[string]bool
+	refresh    map[string]string
+	used       map[string]string
+	revoked    map[string]bool
+}
+
+type appLifecycleInstance struct{ authority *appLifecycleAuthority }
+
+func newAppLifecycleAuthority() *appLifecycleAuthority {
+	return &appLifecycleAuthority{
+		challenges: make(map[string]time.Time), consumed: make(map[string]bool),
+		refresh: make(map[string]string), used: make(map[string]string), revoked: make(map[string]bool),
+	}
+}
+
+func (a appLifecycleInstance) issueChallenge(id string, expires time.Time) {
+	a.authority.mu.Lock()
+	defer a.authority.mu.Unlock()
+	a.authority.challenges[id] = expires
+}
+
+func (a appLifecycleInstance) consumeChallenge(id string, now time.Time) bool {
+	a.authority.mu.Lock()
+	defer a.authority.mu.Unlock()
+	expires, ok := a.authority.challenges[id]
+	if !ok || a.authority.consumed[id] || !now.Before(expires) {
+		return false
+	}
+	a.authority.consumed[id] = true
+	return true
+}
+
+func (a appLifecycleInstance) issueRefresh(token, family string) {
+	a.authority.mu.Lock()
+	defer a.authority.mu.Unlock()
+	a.authority.refresh[token] = family
+}
+
+func (a appLifecycleInstance) rotateRefresh(old, next string) bool {
+	a.authority.mu.Lock()
+	defer a.authority.mu.Unlock()
+	family, ok := a.authority.refresh[old]
+	if !ok {
+		if priorFamily := a.authority.used[old]; priorFamily != "" {
+			a.authority.revoked[priorFamily] = true
+		}
+		return false
+	}
+	if a.authority.revoked[family] {
+		return false
+	}
+	delete(a.authority.refresh, old)
+	a.authority.used[old] = family
+	if next == "" {
+		a.authority.revoked[family] = true
+		return false
+	}
+	a.authority.refresh[next] = family
+	return true
+}
+
+func (a appLifecycleInstance) familyActive(family string) bool {
+	a.authority.mu.Lock()
+	defer a.authority.mu.Unlock()
+	return !a.authority.revoked[family]
+}
+
+func newSharedSessionStore() *sharedSessionStore {
+	return &sharedSessionStore{entries: make(map[string]auth.Session[user])}
+}
+
+func (s *sharedSessionStore) Get(_ context.Context, id string) (auth.Session[user], bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fail {
+		return auth.Session[user]{}, false, errors.New("identity store unavailable")
+	}
+	value, ok := s.entries[id]
+	return value, ok, nil
+}
+
+func (s *sharedSessionStore) Put(_ context.Context, value auth.Session[user]) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fail {
+		return errors.New("identity store unavailable")
+	}
+	s.entries[value.ID] = value
+	return nil
+}
+
+func (s *sharedSessionStore) Delete(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fail {
+		return errors.New("identity store unavailable")
+	}
+	delete(s.entries, id)
+	return nil
+}
 
 func (f failingStore) Get(context.Context, string) (auth.Session[user], bool, error) {
 	return auth.Session[user]{}, false, errors.New("private store detail")
@@ -192,5 +307,82 @@ func TestSignOutRejectsDuplicateSessionCookie(t *testing.T) {
 	r.Header.Set("Cookie", "fw_session=one; fw_session=two")
 	if err := a.SignOut(httptest.NewRecorder(), r); err == nil {
 		t.Fatal("SignOut error = nil, want duplicate-cookie rejection")
+	}
+}
+
+func TestIndependentInstancesShareSessionAuthority(t *testing.T) {
+	oldKey := []byte(strings.Repeat("g", 32))
+	newKey := []byte(strings.Repeat("h", 32))
+	store := newSharedSessionStore()
+	instanceA := newAdapter(t, oldKey, newKey, store)
+	instanceB := newAdapter(t, newKey, oldKey, store)
+
+	issued := httptest.NewRecorder()
+	sess := sessionFor("shared-session")
+	if err := instanceA.Issue(context.Background(), issued, sess); err != nil {
+		t.Fatalf("instance A Issue: %v", err)
+	}
+	request := requestWithCookie(t, issued)
+	credential, err := identity.NewCredential(request.Header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, outcome := instanceB.Authenticate(context.Background(), credential, "web-app"); outcome.Err() != nil {
+		t.Fatalf("instance B verify during key overlap: %v", outcome.Err())
+	}
+
+	rotated := httptest.NewRecorder()
+	if err := instanceB.Rotate(context.Background(), rotated, request, sessionFor("rotated-session")); err != nil {
+		t.Fatalf("instance B Rotate: %v", err)
+	}
+	if _, outcome := instanceA.Authenticate(context.Background(), credential, "web-app"); outcome.Err() == nil {
+		t.Fatal("instance A accepted revoked old session")
+	}
+	newCredential, err := identity.NewCredential(requestWithCookie(t, rotated).Header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, outcome := instanceA.Authenticate(context.Background(), newCredential, "web-app"); outcome.Err() != nil {
+		t.Fatalf("instance A verify new session during rotation overlap: %v", outcome.Err())
+	}
+
+	store.mu.Lock()
+	store.fail = true
+	store.mu.Unlock()
+	_, outcome := instanceA.Authenticate(context.Background(), newCredential, "web-app")
+	if err := outcome.Err(); err == nil || err.(interface{ HTTPStatus() int }).HTTPStatus() != http.StatusServiceUnavailable {
+		t.Fatalf("shared store outage outcome = %v, want 503", err)
+	}
+}
+
+func TestIndependentInstancesConsumeChallengesAndRevokeRefreshFamily(t *testing.T) {
+	authority := newAppLifecycleAuthority()
+	instanceA := appLifecycleInstance{authority}
+	instanceB := appLifecycleInstance{authority}
+	now := time.Now()
+	instanceA.issueChallenge("challenge-live", now.Add(time.Minute))
+	instanceA.issueChallenge("challenge-expired", now.Add(-time.Second))
+	if !instanceB.consumeChallenge("challenge-live", now) {
+		t.Fatal("instance B failed to consume a live challenge issued on A")
+	}
+	if instanceA.consumeChallenge("challenge-live", now) {
+		t.Fatal("instance A consumed a challenge already consumed on B")
+	}
+	if instanceB.consumeChallenge("challenge-expired", now) {
+		t.Fatal("instance B consumed an expired challenge")
+	}
+
+	instanceA.issueRefresh("refresh-old", "family-1")
+	if !instanceB.rotateRefresh("refresh-old", "refresh-next") {
+		t.Fatal("instance B failed to rotate a refresh credential issued on A")
+	}
+	if !instanceA.familyActive("family-1") {
+		t.Fatal("family revoked before replay")
+	}
+	if instanceA.rotateRefresh("refresh-old", "refresh-replay") {
+		t.Fatal("instance A accepted a reused refresh credential")
+	}
+	if instanceB.familyActive("family-1") {
+		t.Fatal("refresh replay did not revoke the grant family across instances")
 	}
 }
