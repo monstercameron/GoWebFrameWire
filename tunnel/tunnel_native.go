@@ -46,6 +46,7 @@ type Delegator func(context.Context, identity.Principal, string, time.Time) (str
 // per-OPEN outcomes; nil uses slog.Default.
 type Config struct {
 	Routes               map[string]string
+	AllowedOrigins       []string
 	MetadataKeys         []string
 	TLSConfig            *tls.Config
 	MaxMessageBytes      int
@@ -132,6 +133,7 @@ func New(cfg Config) (*Bridge, error) {
 		inflight: make(map[grantKey]int),
 	}
 	serverOptions := []grpcws.ServerOption{
+		grpcws.WithAllowedOrigins(cfg.AllowedOrigins...),
 		grpcws.WithServerMaxMessageBytes(cfg.MaxMessageBytes),
 		grpcws.WithMaxConcurrentStreams(cfg.MaxConcurrentStreams),
 		grpcws.WithMaxStreamQueueBytes(cfg.MaxStreamQueueBytes),
