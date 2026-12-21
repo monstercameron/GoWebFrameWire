@@ -33,6 +33,19 @@ func TestDiscoverModulesFindsNestedModules(t *testing.T) {
 	}
 }
 
+func TestCheckWireTupleRejectsDivergentSnapshots(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "mcp", "go.mod"), "module github.com/monstercameron/GoWebFrameWire/mcp\n\ngo 1.28rc1\n\nrequire github.com/monstercameron/GoWebFrameWire v0.1.0-draft.3.0.20261220232547-a56fe9de098c\n")
+	write(t, filepath.Join(root, "providers", "sql", "go.mod"), "module github.com/monstercameron/GoWebFrameWire/providers/sql\n\ngo 1.28rc1\n\nrequire github.com/monstercameron/GoWebFrameWire v0.1.0-draft.3.0.20261220192544-f058f8c33d8f\n")
+	modules, err := DiscoverModules(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkWireTuple(root, modules); err == nil || !strings.Contains(err.Error(), "differs from tuple") {
+		t.Fatalf("got error %v, want divergent Wire tuple", err)
+	}
+}
+
 func TestCheckRepositoryRejectsBadFixtures(t *testing.T) {
 	tests := []struct {
 		name string

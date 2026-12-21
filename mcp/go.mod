@@ -5,7 +5,7 @@ go 1.28rc1
 require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/monstercameron/GoWebFrameWerks v1.14.2
-	github.com/monstercameron/GoWebFrameWire v0.1.0-draft.3.0.20261220181432-99b2ae2356a3
+	github.com/monstercameron/GoWebFrameWire v0.1.0-draft.3.0.20261220232547-a56fe9de098c
 )
 
 require (
