@@ -19,7 +19,21 @@ Use Go 1.28rc1 or a compatible newer toolchain. Inside a Go module, run
 go get github.com/monstercameron/GoWebFrameWire
 ```
 
-Import `wire "github.com/monstercameron/GoWebFrameWire"`. The first published prerelease, `v0.1.0-draft.3`, includes [`wire.Chain`](chain.go) and a [runnable middleware example](chain_test.go). Pin it by appending `@v0.1.0-draft.3` to the install command.
+Import `wire "github.com/monstercameron/GoWebFrameWire"`. Pin the current release with `@v0.1.0`:
+
+```sh
+go get github.com/monstercameron/GoWebFrameWire@v0.1.0
+```
+
+The optional modules are tagged separately. Add only the ones you use:
+
+```sh
+go get github.com/monstercameron/GoWebFrameWire/providers/sql@v0.1.0      # SQLite, PostgreSQL and MySQL providers
+go get github.com/monstercameron/GoWebFrameWire/mcp@v0.1.0                # MCP resource adapter
+go get github.com/monstercameron/GoWebFrameWire/socket@v0.1.0             # application WebSockets
+go get github.com/monstercameron/GoWebFrameWire/providers/s3@v0.1.0       # S3 object signer
+go get github.com/monstercameron/GoWebFrameWire/providers/sql/mcpfeed@v0.1.0
+```
 
 Use `@main` for the latest merged development APIs. The native server wraps `http.Handler` and supports graceful drain, protected routes, scoped identities, Werks session cookies and dependency probes. See the [server example](example_native_test.go) and [tested upstream contracts](docs/upstream-fixtures.md). These APIs can change before v1.
 
