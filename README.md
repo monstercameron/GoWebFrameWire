@@ -45,7 +45,7 @@ The [routed bridge](tunnel/lifecycle_native_test.go) supports HTTP/1.1 Upgrade w
 
 ## Ordinary application WebSockets
 
-Use [`socket.Handler`](socket/socket.go) on a dedicated application path. It requires a verified Wire identity, a same-origin `Origin`, a configured application subprotocol, a message-size limit and a concurrent-connection limit. Its callback owns application framing; it does not use `grpc-ws.v1` or share the reserved `/_fw/grpc-ws` route. The current implementation and browser-client dependency support HTTP/1.1 Upgrade. RFC 8441 Extended CONNECT remains unimplemented and must be supplied by an ingress that explicitly supports it; this handler does not claim that coverage.
+Use [`socket.Handler`](socket/socket.go) on a dedicated application path. Set `PrincipalExpiry` to read the verified principal from request context (for Wire, use `identity.From`). The handler requires a same-origin `Origin`, a configured application subprotocol, a message-size limit and a concurrent-connection limit. Its callback owns application framing; it does not use `grpc-ws.v1` or share the reserved `/_fw/grpc-ws` route. The current implementation and browser-client dependency support HTTP/1.1 Upgrade. RFC 8441 Extended CONNECT remains unimplemented and must be supplied by an ingress that explicitly supports it; this handler does not claim that coverage.
 
 ## Host routing on main
 

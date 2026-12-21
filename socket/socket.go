@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/monstercameron/GoWebFrameWire/identity"
 )
 
 // Config describes one ordinary application socket endpoint. Protocols are
@@ -24,6 +23,7 @@ type Config struct {
 	Protocols       []string
 	MaxMessageBytes int64
 	MaxConnections  int64
+	PrincipalExpiry func(*http.Request) (time.Time, bool)
 	Handler         func(context.Context, *websocket.Conn)
 }
 
@@ -33,8 +33,8 @@ type Config struct {
 // counts against MaxConnections until it returns; handlers should read from
 // the connection so peer disconnects release their slot promptly.
 func Handler(config Config) (http.Handler, error) {
-	if config.Handler == nil || config.MaxMessageBytes <= 0 || config.MaxConnections <= 0 || len(config.Protocols) == 0 {
-		return nil, errors.New("socket: handler, message and connection limits, and protocols are required")
+	if config.Handler == nil || config.PrincipalExpiry == nil || config.MaxMessageBytes <= 0 || config.MaxConnections <= 0 || len(config.Protocols) == 0 {
+		return nil, errors.New("socket: identity callback, handler, message and connection limits, and protocols are required")
 	}
 	protocols := make(map[string]struct{}, len(config.Protocols))
 	for _, protocol := range config.Protocols {
@@ -48,8 +48,8 @@ func Handler(config Config) (http.Handler, error) {
 	}
 	var active atomic.Int64
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		principal, ok := identity.From(r.Context())
-		if !ok || !principal.ExpiresAt.After(time.Now()) {
+		expiresAt, ok := config.PrincipalExpiry(r)
+		if !ok || !expiresAt.After(time.Now()) {
 			http.Error(w, "authentication required", http.StatusUnauthorized)
 			return
 		}
@@ -85,7 +85,7 @@ func Handler(config Config) (http.Handler, error) {
 			return
 		}
 		conn.SetReadLimit(config.MaxMessageBytes)
-		ctx, cancel := context.WithDeadline(r.Context(), principal.ExpiresAt)
+		ctx, cancel := context.WithDeadline(r.Context(), expiresAt)
 		defer func() {
 			cancel()
 			_ = conn.Close(websocket.StatusNormalClosure, "")

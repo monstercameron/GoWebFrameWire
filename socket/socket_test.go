@@ -11,20 +11,16 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	wire "github.com/monstercameron/GoWebFrameWire"
-	"github.com/monstercameron/GoWebFrameWire/identity"
 	"github.com/monstercameron/GoWebFrameWire/socket"
 )
 
-type authenticator struct{}
-
-func (authenticator) Authenticate(_ context.Context, _ identity.Credential, audience string) (identity.Principal, identity.Outcome) {
-	return identity.Principal{Subject: "user", Issuer: "test", Audience: audience, ExpiresAt: time.Now().Add(time.Minute)}, identity.Allow()
+func principalExpiry(r *http.Request) (time.Time, bool) {
+	return time.Now().Add(time.Minute), r.Header.Get("Authorization") == "Bearer verified-test-credential"
 }
 
 func TestApplicationSocketIsIndependentAndBounded(t *testing.T) {
 	finished := make(chan struct{})
-	app, err := socket.Handler(socket.Config{Protocols: []string{"app.v1"}, MaxMessageBytes: 64, MaxConnections: 4, Handler: func(ctx context.Context, conn *websocket.Conn) {
+	app, err := socket.Handler(socket.Config{Protocols: []string{"app.v1"}, MaxMessageBytes: 64, MaxConnections: 4, PrincipalExpiry: principalExpiry, Handler: func(ctx context.Context, conn *websocket.Conn) {
 		defer close(finished)
 		for range 2 {
 			kind, message, err := conn.Read(ctx)
@@ -41,19 +37,14 @@ func TestApplicationSocketIsIndependentAndBounded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := wire.New(wire.WithAuthenticator("test", authenticator{}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Shutdown(context.Background())
 	mux := http.NewServeMux()
 	mux.Handle("/app", app)
 	mux.HandleFunc("/_fw/grpc-ws", func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "RPC route", http.StatusTeapot) })
-	server := httptest.NewServer(s.Wrap(mux))
+	server := httptest.NewServer(mux)
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, "ws"+server.URL[4:]+"/app", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": []string{"Bearer test"}, "Origin": []string{server.URL}}, Subprotocols: []string{"app.v1"}})
+	conn, _, err := websocket.Dial(ctx, "ws"+server.URL[4:]+"/app", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": []string{"Bearer verified-test-credential"}, "Origin": []string{server.URL}}, Subprotocols: []string{"app.v1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,16 +88,11 @@ func TestApplicationSocketIsIndependentAndBounded(t *testing.T) {
 }
 
 func TestApplicationSocketRejectsWrongOriginAndProtocol(t *testing.T) {
-	app, err := socket.Handler(socket.Config{Protocols: []string{"app.v1"}, MaxMessageBytes: 8, MaxConnections: 2, Handler: func(context.Context, *websocket.Conn) {}})
+	app, err := socket.Handler(socket.Config{Protocols: []string{"app.v1"}, MaxMessageBytes: 8, MaxConnections: 2, PrincipalExpiry: principalExpiry, Handler: func(context.Context, *websocket.Conn) {}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := wire.New(wire.WithAuthenticator("test", authenticator{}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Shutdown(context.Background())
-	server := httptest.NewServer(s.Wrap(app))
+	server := httptest.NewServer(app)
 	defer server.Close()
 	for _, tc := range []struct{ name, origin, protocol string }{{"origin", "http://other.test", "app.v1"}, {"protocol", server.URL, "grpc-ws.v1"}} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -114,7 +100,7 @@ func TestApplicationSocketRejectsWrongOriginAndProtocol(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			req.Header.Set("Authorization", "Bearer test")
+			req.Header.Set("Authorization", "Bearer verified-test-credential")
 			req.Header.Set("Origin", tc.origin)
 			req.Header.Set("Connection", "Upgrade")
 			req.Header.Set("Upgrade", "websocket")
@@ -136,7 +122,7 @@ func TestApplicationSocketRejectsWrongOriginAndProtocol(t *testing.T) {
 func TestApplicationSocketConnectionLimit(t *testing.T) {
 	started := make(chan struct{}, 2)
 	ended := make(chan struct{}, 2)
-	app, err := socket.Handler(socket.Config{Protocols: []string{"app.v1"}, MaxMessageBytes: 8, MaxConnections: 1, Handler: func(ctx context.Context, conn *websocket.Conn) {
+	app, err := socket.Handler(socket.Config{Protocols: []string{"app.v1"}, MaxMessageBytes: 8, MaxConnections: 1, PrincipalExpiry: principalExpiry, Handler: func(ctx context.Context, conn *websocket.Conn) {
 		started <- struct{}{}
 		_, _, _ = conn.Read(ctx)
 		ended <- struct{}{}
@@ -144,16 +130,11 @@ func TestApplicationSocketConnectionLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := wire.New(wire.WithAuthenticator("test", authenticator{}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Shutdown(context.Background())
-	server := httptest.NewServer(s.Wrap(app))
+	server := httptest.NewServer(app)
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	options := &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": []string{"Bearer test"}, "Origin": []string{server.URL}}, Subprotocols: []string{"app.v1"}}
+	options := &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": []string{"Bearer verified-test-credential"}, "Origin": []string{server.URL}}, Subprotocols: []string{"app.v1"}}
 	first, _, err := websocket.Dial(ctx, "ws"+server.URL[4:], options)
 	if err != nil {
 		t.Fatal(err)
@@ -188,23 +169,18 @@ func TestApplicationSocketConnectionLimit(t *testing.T) {
 
 func TestApplicationSocketClosesOversizedMessage(t *testing.T) {
 	readErrors := make(chan error, 1)
-	app, err := socket.Handler(socket.Config{Protocols: []string{"app.v1"}, MaxMessageBytes: 4, MaxConnections: 1, Handler: func(ctx context.Context, conn *websocket.Conn) {
+	app, err := socket.Handler(socket.Config{Protocols: []string{"app.v1"}, MaxMessageBytes: 4, MaxConnections: 1, PrincipalExpiry: principalExpiry, Handler: func(ctx context.Context, conn *websocket.Conn) {
 		_, _, err := conn.Read(ctx)
 		readErrors <- err
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := wire.New(wire.WithAuthenticator("test", authenticator{}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Shutdown(context.Background())
-	server := httptest.NewServer(s.Wrap(app))
+	server := httptest.NewServer(app)
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, "ws"+server.URL[4:], &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": []string{"Bearer test"}, "Origin": []string{server.URL}}, Subprotocols: []string{"app.v1"}})
+	conn, _, err := websocket.Dial(ctx, "ws"+server.URL[4:], &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": []string{"Bearer verified-test-credential"}, "Origin": []string{server.URL}}, Subprotocols: []string{"app.v1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
