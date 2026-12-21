@@ -7,6 +7,18 @@ import (
 	"testing"
 )
 
+func FuzzParseModuleDirectives(f *testing.F) {
+	for _, seed := range []string{"module example.test/m\ngo 1.28\n", "require x/y v1.0.0", "replace x => ../x", "require (\nx v1.0.0\n)"} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, input string) {
+		if len(input) > 1<<20 {
+			t.Skip()
+		}
+		_, _, _ = parseModuleDirectives(input)
+	})
+}
+
 func TestDiscoverModulesFindsNestedModules(t *testing.T) {
 	root := t.TempDir()
 	write(t, filepath.Join(root, "go.mod"), "module github.com/monstercameron/GoWebFrameWire\n\ngo 1.28rc1\n")
