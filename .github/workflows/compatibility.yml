@@ -45,6 +45,9 @@ jobs:
       - name: Create isolated exact-ref workspace
         shell: bash
         run: |
+          # setup-go sets GOTOOLCHAIN=local; select the Wire release candidate again.
+          export GOTOOLCHAIN=go1.28rc1
+          echo "GOTOOLCHAIN=$GOTOOLCHAIN" >> "$GITHUB_ENV"
           export GOWORK="$RUNNER_TEMP/compatibility/go.work"
           echo "GOWORK=$GOWORK" >> "$GITHUB_ENV"
           mkdir -p "$(dirname "$GOWORK")"
