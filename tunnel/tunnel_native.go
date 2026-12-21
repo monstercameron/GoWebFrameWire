@@ -79,11 +79,26 @@ type grantKey struct {
 }
 
 type cancelRegistration struct {
-	cancel context.CancelFunc
-	once   sync.Once
+	mu        sync.Mutex
+	active    bool
+	terminate func()
 }
 
-func (r *cancelRegistration) stop() { r.once.Do(r.cancel) }
+func (r *cancelRegistration) stop() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.active {
+		return
+	}
+	r.active = false
+	r.terminate()
+}
+
+func (r *cancelRegistration) close() {
+	r.mu.Lock()
+	r.active = false
+	r.mu.Unlock()
+}
 
 type connectionKey struct{}
 
@@ -282,14 +297,17 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(sessionCtx)
 	defer cancel()
 	controller := http.NewResponseController(w)
-	registration := &cancelRegistration{cancel: func() {
+	registration := &cancelRegistration{active: true, terminate: func() {
 		cancel()
 		_ = r.Body.Close()
 		_ = controller.SetReadDeadline(time.Now())
 		_ = controller.SetWriteDeadline(time.Now())
 	}}
 	stopExpiry := context.AfterFunc(sessionCtx, registration.stop)
-	defer stopExpiry()
+	defer func() {
+		stopExpiry()
+		registration.close()
+	}()
 	b.mu.Lock()
 	if _, revoked := b.revoked[key]; revoked {
 		b.mu.Unlock()
