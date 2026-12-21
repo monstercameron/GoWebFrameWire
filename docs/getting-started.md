@@ -1,8 +1,8 @@
 # Getting started with Wire
 
-Wire v0.2.0 requires Go 1.28rc1 or a newer compatible Go 1.28 toolchain. Set
+Wire v0.3.0 requires Go 1.28rc1 or a newer compatible Go 1.28 toolchain. Set
 `GOTOOLCHAIN=auto` so Go can select the toolchain declared by the module. This
-example uses GoWebFrameWerks v1.16.0.
+example uses GoWebFrameWerks v1.18.0.
 
 ## Create a server
 
@@ -10,8 +10,8 @@ example uses GoWebFrameWerks v1.16.0.
 mkdir wire-app
 cd wire-app
 go mod init example.com/wire-app
-go get github.com/monstercameron/GoWebFrameWire/wire@v0.2.0
-go get github.com/monstercameron/GoWebFrameWerks/rpc@v1.16.0
+go get github.com/monstercameron/GoWebFrameWire/wire@v0.3.0
+go get github.com/monstercameron/GoWebFrameWerks/rpc@v1.18.0
 ```
 
 Copy [`main.go`](../examples/quickstart/main.go) into this directory. Then run
