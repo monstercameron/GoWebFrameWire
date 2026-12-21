@@ -79,9 +79,9 @@ For mandatory auditing, call `audit.Before(ctx, op, sink, effect)` **after** che
 
 ## Rendering on main
 
-Use [`render.New`](render/admission_native.go) to configure a Werks concurrency limiter for each resolved page pattern. Pass `app.WithSSRAdmission(admission)` to `app.New`. Unconfigured patterns fail closed. For pages that can start without loader data, supply a static, data-free `Shell` and wrap the page handler with `admission.Wrap`. Only a live GET rejected by that route's limiter before commitment can receive the shell. The queue timeout bounds waiting for a slot. Set loader deadlines separately.
+With Werks v1.16.0, use [`render.New`](render/admission_native.go) to configure a concurrency limit for each resolved page pattern and pass the admission to `app.WithSSRAdmission`. Werks runs the hook once after guards and before loaders in buffered and streamed SSR. Unconfigured patterns fail closed. For pages that can start without loader data, supply a static, data-free `Shell` and wrap the page handler with `admission.Wrap`; a matching GET rejected before response commitment can receive that shell with `private, no-store`. The queue timeout bounds waiting for a slot. Set loader deadlines separately because admission does not extend or replace the request context deadline.
 
-For private pages, use [`render.WithPrivateScope`](render/scope_native.go) with the verified request context, a trusted session record ID, locale and build. Propagate the returned context into rendering and call `render.SetPrivateHeaders` before writing. Keep credentials and private claims out of browser-visible state.
+For private pages, use [`render.WithPrivateScope`](render/scope_native.go) with the verified request context, a trusted session record ID, locale and build. Its component-cache scope includes issuer, subject, tenant, client, grant, delegation state, permission revision and sorted scopes. Propagate the returned context into buffered and streamed rendering and apply `render.SetPrivateHeaders` at response commitment. Project only browser-safe values into rendered components and boot state; keep credentials and private claims out of browser-visible state.
 
 ## Signed uploads on main
 
