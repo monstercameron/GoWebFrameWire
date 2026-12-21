@@ -272,11 +272,19 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "subprotocol required", 400)
 		return
 	}
-	ctx, deadlineCancel := context.WithDeadline(r.Context(), p.ExpiresAt)
+	sessionCtx, deadlineCancel := context.WithDeadline(r.Context(), p.ExpiresAt)
 	defer deadlineCancel()
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(sessionCtx)
 	defer cancel()
-	registration := &cancelRegistration{cancel: cancel}
+	controller := http.NewResponseController(w)
+	registration := &cancelRegistration{cancel: func() {
+		cancel()
+		_ = r.Body.Close()
+		_ = controller.SetReadDeadline(time.Now())
+		_ = controller.SetWriteDeadline(time.Now())
+	}}
+	stopExpiry := context.AfterFunc(sessionCtx, registration.cancel)
+	defer stopExpiry()
 	b.mu.Lock()
 	if _, revoked := b.revoked[key]; revoked {
 		b.mu.Unlock()

@@ -408,6 +408,171 @@ func TestRevokeSessionClosesOnlyMatchingTunnel(t *testing.T) {
 	}
 }
 
+func TestRevokeSessionClosesOnlyMatchingExtendedConnectTunnel(t *testing.T) {
+	waitStarted := make(chan struct{}, 2)
+	waitCanceled := make(chan struct{}, 2)
+	backend := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/test.Service/Wait" {
+			w.Header().Set("Content-Type", "application/grpc")
+			w.Header().Add("Trailer", "Grpc-Status")
+			w.WriteHeader(http.StatusOK)
+			if _, err := w.Write([]byte{0, 0, 0, 0, 7, 'p', 'e', 'n', 'd', 'i', 'n', 'g'}); err != nil {
+				t.Error(err)
+				return
+			}
+			w.(http.Flusher).Flush()
+			waitStarted <- struct{}{}
+			<-r.Context().Done()
+			waitCanceled <- struct{}{}
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/grpc")
+		w.Header().Add("Trailer", "Grpc-Status")
+		if _, err := w.Write(body); err != nil {
+			t.Error(err)
+			return
+		}
+		w.Header().Set("Grpc-Status", "0")
+	}))
+	backend.EnableHTTP2 = true
+	backend.StartTLS()
+	t.Cleanup(backend.Close)
+	roots := x509.NewCertPool()
+	roots.AddCert(backend.Certificate())
+	bridge, err := tunnel.New(tunnel.Config{
+		Routes:    map[string]string{"/test.Service/Call": backend.URL, "/test.Service/Wait": backend.URL},
+		TLSConfig: &tls.Config{RootCAs: roots},
+		Authorize: func(context.Context, identity.Principal, string, grpcws.Metadata) identity.Outcome {
+			return identity.Allow()
+		},
+		Delegate: func(context.Context, identity.Principal, string, time.Time) (string, error) { return "delegated", nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bridge.Drain(context.Background()) })
+	server, err := wire.New(wire.WithAuthenticator("wire-test", grantAuthenticator{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapped := server.Wrap(bridge)
+	front := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		grant := strings.TrimPrefix(r.URL.Path, "/")
+		r.URL.Path = "/_fw/grpc-ws"
+		r.Header.Set("Authorization", "Bearer "+grant)
+		wrapped.ServeHTTP(w, r)
+	}))
+	front.EnableHTTP2 = true
+	front.Config.HTTP2 = &http.HTTP2Config{EnableConnectProtocol: true}
+	front.StartTLS()
+	t.Cleanup(front.Close)
+	frontRoots := x509.NewCertPool()
+	frontRoots.AddCert(front.Certificate())
+	t.Setenv("GODEBUG", "http2xconnect=1,x509usefallbackroots=1")
+	x509.SetFallbackRoots(frontRoots)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	newClient := func(grant string) *grpcws.Client {
+		t.Helper()
+		client, err := grpcws.Dial(ctx, "wss"+strings.TrimPrefix(front.URL, "https")+"/"+grant,
+			grpcws.WithOrigin(front.URL), grpcws.WithExtendedConnect(true))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = client.Close() })
+		return client
+	}
+	grantA, grantB, grantShort := newClient("grant-a"), newClient("grant-b"), newClient("grant-short")
+	waitMethod, err := grpcws.NewMethod("/test.Service/Wait", grpcws.UnaryMode, grpcws.StringCodec{}, grpcws.StringCodec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiryResult := make(chan error, 1)
+	go func() { _, err := grpcws.UnaryMethod(ctx, grantShort, waitMethod, "expiry"); expiryResult <- err }()
+	select {
+	case <-waitStarted:
+	case <-ctx.Done():
+		t.Fatal("expiring extended CONNECT call did not start")
+	}
+	select {
+	case err := <-expiryResult:
+		if err == nil {
+			t.Fatal("expired extended CONNECT call succeeded")
+		}
+	case <-ctx.Done():
+		t.Fatal("expiry did not stop the extended CONNECT call")
+	}
+	select {
+	case <-waitCanceled:
+	case <-ctx.Done():
+		t.Fatal("expiry did not cancel the upstream request")
+	}
+	callCtx, callCancel := context.WithCancel(ctx)
+	defer callCancel()
+	waitResult := make(chan error, 1)
+	go func() { _, err := grpcws.UnaryMethod(callCtx, grantA, waitMethod, "wait"); waitResult <- err }()
+	select {
+	case <-waitStarted:
+	case <-ctx.Done():
+		t.Fatal("extended CONNECT upstream call did not start")
+	}
+	callB := func(value string) error {
+		_, err := grpcws.Unary(ctx, grantB, "/test.Service/Call", value, grpcws.StringCodec{}, grpcws.StringCodec{})
+		return err
+	}
+	if err := callB("before-revoke"); err != nil {
+		t.Fatal(err)
+	}
+	bridge.RevokeSession("grant-a", 1)
+	select {
+	case err := <-waitResult:
+		if err == nil {
+			t.Fatal("revoked extended CONNECT call succeeded")
+		}
+	case <-ctx.Done():
+		t.Fatal("extended CONNECT revocation did not stop the call")
+	}
+	select {
+	case <-waitCanceled:
+	case <-ctx.Done():
+		t.Fatal("revocation did not cancel the extended CONNECT upstream request")
+	}
+	if err := callB("after-revoke"); err != nil {
+		t.Fatalf("unrelated extended CONNECT session failed after revocation: %v", err)
+	}
+	drainResult := make(chan error, 1)
+	go func() { _, err := grpcws.UnaryMethod(ctx, grantB, waitMethod, "drain"); drainResult <- err }()
+	select {
+	case <-waitStarted:
+	case <-ctx.Done():
+		t.Fatal("extended CONNECT drain call did not start")
+	}
+	drainCtx, stopDrain := context.WithTimeout(ctx, 50*time.Millisecond)
+	err = bridge.Drain(drainCtx)
+	stopDrain()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("drain active extended CONNECT tunnel = %v, want context deadline", err)
+	}
+	select {
+	case err := <-drainResult:
+		if err == nil {
+			t.Fatal("active extended CONNECT call succeeded after drain deadline")
+		}
+	case <-ctx.Done():
+		t.Fatal("drain did not stop active extended CONNECT call")
+	}
+	select {
+	case <-waitCanceled:
+	case <-ctx.Done():
+		t.Fatal("drain did not cancel extended CONNECT upstream request")
+	}
+}
+
 func TestTunnelAuthenticationAndProtocolFailuresDoNotFallback(t *testing.T) {
 	bridge, err := tunnel.New(tunnel.Config{
 		Routes: map[string]string{"/test.Service/Call": "https://service.example"},
