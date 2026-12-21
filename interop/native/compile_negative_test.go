@@ -1,4 +1,4 @@
-package contracts_test
+package native
 
 import (
 	"os/exec"
