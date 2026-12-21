@@ -88,6 +88,8 @@ func TestCheckRepositoryAcceptsFixture(t *testing.T) {
 	root := fixtureRoot(t)
 	write(t, filepath.Join(root, "README.md"), "[target](target.md#ready)\n")
 	write(t, filepath.Join(root, "target.md"), "# Ready\n")
+	write(t, filepath.Join(root, "docs", "support-matrix.md"), "")
+	write(t, filepath.Join(root, "docs", "contracts.md"), "")
 	modules, err := DiscoverModules(root)
 	if err != nil {
 		t.Fatal(err)
@@ -100,12 +102,28 @@ func TestCheckRepositoryAcceptsFixture(t *testing.T) {
 func TestCheckRepositoryIgnoresMarkdownCodeSamples(t *testing.T) {
 	root := fixtureRoot(t)
 	write(t, filepath.Join(root, "README.md"), "```go\n[context](ctx)\n```\n")
+	write(t, filepath.Join(root, "docs", "support-matrix.md"), "")
+	write(t, filepath.Join(root, "docs", "contracts.md"), "")
 	modules, err := DiscoverModules(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := CheckRepository(root, modules); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCheckEvidenceLinksRequiresDeclaredTest(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "docs", "support-matrix.md"), "[TestWorks](../wire/evidence_test.go#TestWorks)\n")
+	write(t, filepath.Join(root, "docs", "contracts.md"), "No evidence yet.\n")
+	write(t, filepath.Join(root, "wire", "evidence_test.go"), "package wire\nfunc TestWorks(t *testing.T) {}\n")
+	if err := checkEvidenceLinks(root); err != nil {
+		t.Fatalf("valid evidence link: %v", err)
+	}
+	write(t, filepath.Join(root, "docs", "contracts.md"), "[TestMissing](../wire/evidence_test.go#TestMissing)\n")
+	if err := checkEvidenceLinks(root); err == nil || !strings.Contains(err.Error(), "TestMissing") {
+		t.Fatalf("got %v, want missing test name error", err)
 	}
 }
 

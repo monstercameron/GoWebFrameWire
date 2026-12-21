@@ -25,6 +25,8 @@ Import `"github.com/monstercameron/GoWebFrameWire/wire"`; the package name is `w
 go get github.com/monstercameron/GoWebFrameWire/wire@v0.2.0
 ```
 
+Follow the [getting started guide](docs/getting-started.md) for a complete deployable server example.
+
 The optional modules are tagged separately. Add only the ones you use:
 
 ```sh
@@ -181,5 +183,7 @@ The proposed `fw new --template=feed` generates a working stack. Run it on two i
 Start with the [Werks prerequisites and owners](docs/v1.md#a-fix-werks-first). The [release rehearsal](docs/v1.md#release-rehearsal) defines the finish line. HTTP/3, gRPC-Web and WebRTC follow v1.
 
 ## Documentation and support
+
+Production operators: see the [support matrix](docs/support-matrix.md), [public contracts](docs/contracts.md), and [operator runbooks](docs/runbooks/README.md). These records distinguish tested behavior from unqualified deployment paths.
 
 Run `go run -C site -tags production .` from the repo root to render [docs/api.md](docs/api.md) as static HTML. Open `site/dist/index.html`. The site builds in its own Go module. See [contributing](CONTRIBUTING.md), [support](SUPPORT.md), [security](SECURITY.md), [changelog](CHANGELOG.md) and the [MIT license](LICENSE).
