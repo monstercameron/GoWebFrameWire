@@ -29,16 +29,24 @@ type Authorizer func(context.Context, identity.Principal, string, grpcws.Metadat
 // service audience. Its expiration must not exceed the supplied deadline.
 type Delegator func(context.Context, identity.Principal, string, time.Time) (string, error)
 
-// Config maps full method names to HTTPS origins. MetadataKeys allows
-// application metadata through to the service. Leave it empty by default.
-// The reserved fw-build field always passes for build-aware peers.
-// Callbacks must be concurrent-safe and respect cancellation.
+// Config maps full method names to HTTPS origins and configures tunnel limits.
+// MetadataKeys allows application metadata through to the service. Leave it
+// empty by default. The reserved fw-build field always passes for build-aware
+// peers. Zero limit fields use the Werks defaults. QueueBudget is owned by the
+// application and may be shared by bridges belonging to that application;
+// create separate budgets to isolate applications. Callbacks must be
+// concurrent-safe and respect cancellation.
 type Config struct {
-	Routes       map[string]string
-	MetadataKeys []string
-	TLSConfig    *tls.Config
-	Authorize    Authorizer
-	Delegate     Delegator
+	Routes               map[string]string
+	MetadataKeys         []string
+	TLSConfig            *tls.Config
+	MaxMessageBytes      int
+	MaxConcurrentStreams int
+	MaxStreamQueueBytes  int
+	MaxSocketQueueBytes  int
+	QueueBudget          *grpcws.QueueBudget
+	Authorize            Authorizer
+	Delegate             Delegator
 }
 
 // Bridge owns one routed Werks proxy and its pooled HTTP/2 transport.
@@ -91,9 +99,17 @@ func New(cfg Config) (*Bridge, error) {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("tunnel: redirects are disabled") },
 	}
 	bridge := &Bridge{transport: base}
+	serverOptions := []grpcws.ServerOption{
+		grpcws.WithServerMaxMessageBytes(cfg.MaxMessageBytes),
+		grpcws.WithMaxConcurrentStreams(cfg.MaxConcurrentStreams),
+		grpcws.WithMaxStreamQueueBytes(cfg.MaxStreamQueueBytes),
+		grpcws.WithMaxSocketQueueBytes(cfg.MaxSocketQueueBytes),
+		grpcws.WithQueueBudget(cfg.QueueBudget),
+	}
 	proxy := grpcws.NewRoutedUpstreamProxy("", client,
 		grpcws.WithProxyRoutes(routes, true),
-		grpcws.WithProxyAdmission(bridge.admit(cfg.Authorize, allowed), nil))
+		grpcws.WithProxyAdmission(bridge.admit(cfg.Authorize, allowed), nil),
+		grpcws.WithProxyServerOptions(serverOptions...))
 	routed, ok := proxy.(*grpcws.UpstreamProxy)
 	if !ok {
 		return nil, errors.New("tunnel: routed proxy does not support drain")

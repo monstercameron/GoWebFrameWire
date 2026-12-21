@@ -120,6 +120,11 @@ func TestBrowser(t *testing.T) {
 		}
 		w.Header().Set("Cache-Control", "private, no-store")
 		w.Header().Set("Vary", "Cookie")
+		if htmx.IsRequest(r) {
+			if err := htmx.Trigger(w.Header(), "profile:loaded"); err != nil {
+				t.Error(err)
+			}
+		}
 		if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 			w.Header().Set("Content-Encoding", "gzip")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")

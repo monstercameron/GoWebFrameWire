@@ -16,6 +16,15 @@ Shared Go types still need an encoding when they cross a network. Use the existi
 
 Keep a previous-client fixture. An already downloaded Wasm binary may use yesterday's types after the server updates.
 
+Wire's native fixture pins a previous client to Werks v1.13.1 and runs it
+against a Werks v1.15.1 server. Compile-negative modules ensure typed methods
+reject mismatched request and response types at build time. These fixtures
+cover the recorded v1 protocol and method contract; they do not guarantee
+compatibility after an application changes its message schema.
+The native Werks server still lacks RFC 8441 Extended CONNECT (Werks #94).
+Wire's separate browser ingress fixture proves both HTTP/2 hops through its
+own framing adapter, but it does not close that native-server integration gap.
+
 ## Routes and responsibilities
 
 | Path or client | Proposed behavior | Scope |
@@ -85,7 +94,7 @@ The [Werks v1.10.0 WebSocket handshake](https://github.com/monstercameron/GoWebF
 
 ## Retired builds
 
-Keep the [HTTP 426 contract](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/app/rolling_deploy_native.go#L115-L137). Werks v1.14.2 sends `fw-build` metadata on each build-aware Wasm OPEN, including reused sockets, and on build-aware native calls. Use it only for compatibility. Accept current and tolerated builds. Give legacy peers missing this field an explicit compatibility window.
+Keep the [HTTP 426 contract](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/app/rolling_deploy_native.go#L115-L137). Werks v1.15.1 sends `fw-build` metadata on each build-aware Wasm OPEN, including reused sockets, and on build-aware native calls. Use it only for compatibility. Accept current and tolerated builds. Give legacy peers missing this field an explicit compatibility window.
 
 [The routed retirement test](tunnel/rollout_native_test.go) exercises a write before and after expiry on the same socket. The authenticated service checks the window before running the method. The second call reaches the service and receives reload trailers. Further calls fail locally. Existing long-lived subscriptions still need a separate retirement check.
 
@@ -109,8 +118,9 @@ Choose one HTTP encoder per route, either the app or the ingress. The gateway pa
 
 ## Production checks
 
-- **Status correctness.** The current bridge's `extractUpstreamTrailers` defaults to success for HTTP 200 without `grpc-status`. Treat missing status as an error, preserve valid trailers-only failures and reject unexpected content types. Test initial metadata and compression explicitly before promising transparent forwarding.
-- **Capacity.** [Werks defaults](https://github.com/monstercameron/GoWebFrameWerks/blob/v1.10.0/rpc/grpcws/wire.go) allow 128 streams per connection and 4 MiB of queued input per stream. That permits up to 512 MiB of queued payload per fully loaded socket before overhead. This is a theoretical allowance, not preallocated memory. Bound total bytes per socket and per app, enforce per-identity limits and test a slow reader alongside a fast one. Multiplexed calls still share one TCP connection.
+- **Status correctness.** With Go 1.28rc1 and Werks v1.16.0, `GOWORK=off go test -count=1 ./tunnel -run '^TestRoutedTunnelValidatesUpstreamResponses$'` exercises Wire's routed bridge against a real TLS HTTP/2 backend. It covers compressed and uncompressed calls, a truncated message body, missing and duplicate status, invalid content type, trailers-only failure and an over-limit response. HTTP transport compression is disabled so it cannot compress the gRPC tunnel a second time.
+- **Capacity.** Werks v1.16.0 exposes `WithProxyServerOptions` for routed proxies. Wire's `tunnel.Config` now carries stream, socket and application queue limits into that hook. `TestRoutedTunnelQueueBudgetsKeepFastCallsMoving` runs separate socket-cap and app-cap cases against a real TLS HTTP/2 backend: each rejects the stalled call while an unrelated fast call on the same connection succeeds. The test sends up to 8 MiB to exceed transport flow-control buffering; both scenarios observed 49,162 B retained under a 64 KiB limiting budget. Cancellation, RESET and disconnect cancel their upstream work; drain returns the shared budget to zero. Werks v1.16.0's `TestQueueBudgetSharedAcrossSockets` covers sharing one app budget across proxy connections. Queue limits cover retained inbound payload bytes, not total process memory.
+- **Wasm compression size.** On Go 1.27.3 `windows/arm64` and Node v26.13.0, the Werks `rpc/grpcws` package was built with `GOOS=js GOARCH=wasm` and executed using Go's `wasm_exec_node.js`. `EncodeLPM(data, true)` produced these complete outgoing LPM lengths (including the 5-byte LPM envelope): 0 → 28 B, 1 → 29 B, 1 KiB → 1,052 B, 65,535 B → 65,563 B, 65,536 B → 65,569 B, and 1 MiB → 1,048,684 B. Stored DEFLATE adds 23 B per block plus the 5-byte LPM envelope; each additional 65,535-byte block adds 5 B. These are encoded payload sizes, not measured heap or process memory.
 - **Identity.** Require an allowed browser Origin and the expected subprotocol. Authenticate the connection and authorize each method. The bridge creates fresh upstream requests from stream metadata. An authenticated upgrade does not automatically authenticate each upstream call. Establish trusted identity at the service or through an explicit bridge hook. Do not trust client-supplied identity headers.
 - **Lifecycle.** Propagate deadlines, reset and disconnect. Track upgraded connections separately because Go HTTP shutdown does not drain hijacked sockets. Withdraw readiness, allow ingress propagation, stop accepting new streams, allow a bounded drain, then cancel remaining work.
 

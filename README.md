@@ -41,7 +41,7 @@ Construct a [delivery guard](delivery/delivery.go) with your authoritative crede
 
 Pass [`tunnel.Config`](tunnel/tunnel_native.go) to `wire.WithTunnel` alongside `wire.WithAuthenticator`. Mount `s.Wrap` behind a host allowlist. Wire reserves `/_fw/grpc-ws`, requires a same-origin WebSocket offer, checks each registered method, and calls your delegator for a fresh service credential. Only allow application metadata the service can safely accept. Include `traceparent` to propagate a separate trace per call. Verify the delegation, tenant and resource at the upstream service. Call `s.Shutdown` with a drain deadline.
 
-The [routed bridge](tunnel/lifecycle_native_test.go) supports HTTP/1.1 Upgrade with TLS HTTP/2 upstream. The [two-hop HTTP/2 browser test](interop/ingress/) uses a separate unary fixture; it does not exercise the production bridge. Werks' Extended CONNECT server support is under review in [PR #148](https://github.com/monstercameron/GoWebFrameWerks/pull/148); it requires the host HTTP/2 server to enable `EnableConnectProtocol`. The bridge still does not replace application service checks for object ownership or shared quota. [The reference service test](tunnel/reference_service_native_test.go) sends direct HTTP/2 gRPC and tunneled calls to the same service policy and quota state, but cannot establish that a particular application uses those checks. [Shared queue configuration and live delivery checks](https://github.com/monstercameron/GoWebFrameWerks/issues/120) remain separate deployment work.
+The [routed bridge](tunnel/lifecycle_native_test.go) supports HTTP/1.1 Upgrade with TLS HTTP/2 upstream. Configure message, concurrency, stream and socket limits through `tunnel.Config`; share `grpcws.NewQueueBudget` among bridges in one application when they need an app-wide byte cap. Give each application its own budget. Werks v1.16.0 added routed proxy server options. The [two-hop HTTP/2 browser test](interop/ingress/) uses a separate unary fixture; it does not exercise the production bridge. Werks' Extended CONNECT server support is under review in [PR #148](https://github.com/monstercameron/GoWebFrameWerks/pull/148); it requires the host HTTP/2 server to enable `EnableConnectProtocol`. The bridge still does not replace application service checks for object ownership or shared quota. [The reference service test](tunnel/reference_service_native_test.go) sends direct HTTP/2 gRPC and tunneled calls to the same service policy and quota state, but cannot establish that a particular application uses those checks. Live delivery checks remain separate deployment work.
 
 ## Ordinary application WebSockets
 
@@ -49,7 +49,7 @@ Use [`socket.Handler`](socket/socket.go) on a dedicated application path. Set `P
 
 ## Host routing on main
 
-Use [`gateway.New`](docs/api.md#host-routing) on a separate listener to host multiple apps. Each host gets its own fixed origin, readiness callback and optional Werks concurrency limiter. Call `g.Shutdown(ctx)` to drain traffic, including HTTP/1.1 upgrades. HTTP/2 Extended CONNECT remains unsupported on this hop.
+Use [`gateway.New`](docs/api.md#host-routing) on a separate listener to host multiple apps. Each host gets its own fixed origin, readiness callback and optional Werks concurrency limiter. Call `g.Shutdown(ctx)` to drain traffic, including HTTP/1.1 upgrades and CONNECT tunnels. CONNECT dials only the configured upstream and forwards its authority as opaque application data. HTTP/2 Extended CONNECT remains unsupported on this hop.
 
 ## Outbound calls and compression on main
 
@@ -85,7 +85,7 @@ For private pages, use [`render.WithPrivateScope`](render/scope_native.go) with 
 
 ## Signed uploads on main
 
-Use [`object.New`](docs/api.md#file-storage) with an application-supplied signer, a [PostgreSQL repository](providers/sql/README.md#postgresql-upload-metadata) or equivalent, and a resource authorizer. Start a create-only PUT, verify the stored size, media type and version with `Complete`, and issue downloads for that version only. Run `Cleanup` from a bounded worker. The [HTTPS fixture](object/http_test.go) demonstrates the provider contract. A production object-store signer is still required.
+Use [`object.New`](docs/api.md#file-storage) with the [S3 provider](providers/s3/README.md), a [PostgreSQL repository](providers/sql/README.md#postgresql-upload-metadata) or equivalent, and a resource authorizer. Start a create-only PUT, verify the stored size, media type and version with `Complete`, and issue downloads for that version only. Run `Cleanup` from a bounded worker. The [HTTPS fixture](object/http_test.go) demonstrates the provider contract; the S3 module has a real MinIO integration test.
 
 ## SQL pagination on main
 

@@ -3,9 +3,12 @@
 package gateway
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -383,16 +386,163 @@ func TestGatewayRejectsInvalidHostsAndTargets(t *testing.T) {
 	}
 }
 
-func TestGatewayRejectsConnect(t *testing.T) {
-	g, err := New(WithUpstream("connect.example.test", Upstream{Target: mustURL(t, "http://127.0.0.1:1"), Ready: alwaysReady}))
+func TestGatewayConnectRoutesHostsOnOneListener(t *testing.T) {
+	backendA := connectBackend(t, "A")
+	backendB := connectBackend(t, "B")
+	g, err := New(
+		WithUpstream("connect-a.example.test:443", Upstream{Target: mustURL(t, "http://"+backendA.Addr().String()), Ready: alwaysReady}),
+		WithUpstream("connect-b.example.test:443", Upstream{Target: mustURL(t, "http://"+backendB.Addr().String()), Ready: alwaysReady}),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rw := httptest.NewRecorder()
-	g.Handler().ServeHTTP(rw, httptest.NewRequest(http.MethodConnect, "http://connect.example.test/", nil))
-	if got, want := rw.Code, http.StatusNotImplemented; got != want {
-		t.Fatalf("got status %d, want %d", got, want)
+	listener := httptest.NewServer(g.Handler())
+	t.Cleanup(listener.Close)
+	t.Cleanup(func() {
+		if err := g.Shutdown(context.Background()); err != nil {
+			t.Errorf("Gateway.Shutdown() error = %v", err)
+		}
+	})
+	for _, tc := range []struct {
+		host string
+		want string
+	}{
+		{host: "connect-a.example.test", want: "A"},
+		{host: "connect-b.example.test", want: "B"},
+	} {
+		t.Run(tc.host, func(t *testing.T) {
+			response, conn := openConnect(t, listener.URL, tc.host+":443")
+			defer conn.Close()
+			if got, want := response.StatusCode, http.StatusOK; got != want {
+				body, _ := io.ReadAll(response.Body)
+				t.Fatalf("CONNECT status = %d, body %q, want %d", got, body, want)
+			}
+			marker := make([]byte, 1)
+			if _, err := io.ReadFull(response.Body, marker); err != nil {
+				t.Fatal(err)
+			}
+			if got := string(marker); got != tc.want {
+				t.Fatalf("routed marker = %q, want %q", got, tc.want)
+			}
+			if _, err := io.WriteString(conn, "ping"); err != nil {
+				t.Fatal(err)
+			}
+			pong := make([]byte, 4)
+			if _, err := io.ReadFull(response.Body, pong); err != nil {
+				t.Fatal(err)
+			}
+			if got, want := string(pong), "ping"; got != want {
+				t.Fatalf("tunnel payload = %q, want %q", got, want)
+			}
+		})
 	}
+}
+
+func TestGatewayConnectShutdownCancelsTunnel(t *testing.T) {
+	accepted := make(chan net.Conn, 1)
+	backend, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = backend.Close() })
+	go func() {
+		conn, err := backend.Accept()
+		if err != nil {
+			return
+		}
+		accepted <- conn
+		reader := bufio.NewReader(conn)
+		request, err := http.ReadRequest(reader)
+		if err != nil || request.Method != http.MethodConnect {
+			_ = conn.Close()
+			return
+		}
+		_, _ = io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\nready")
+		_, _ = io.Copy(io.Discard, reader)
+		_ = conn.Close()
+	}()
+	g, err := New(WithUpstream("drain.example.test:443", Upstream{Target: mustURL(t, "http://"+backend.Addr().String()), Ready: alwaysReady}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener := httptest.NewServer(g.Handler())
+	t.Cleanup(listener.Close)
+	response, client := openConnect(t, listener.URL, "drain.example.test:443")
+	defer client.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("CONNECT status = %d, want %d", response.StatusCode, http.StatusOK)
+	}
+	ready := make([]byte, len("ready"))
+	if _, err := io.ReadFull(response.Body, ready); err != nil || string(ready) != "ready" {
+		t.Fatalf("tunnel ready marker = %q, error %v", ready, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	defer cancel()
+	if err := g.Shutdown(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Shutdown() error = %v, want canceled drain for active tunnel", err)
+	}
+	select {
+	case conn := <-accepted:
+		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+		if _, err := bufio.NewReader(conn).ReadByte(); err == nil {
+			t.Fatal("upstream tunnel remained open after shutdown cancellation")
+		}
+		_ = conn.Close()
+	case <-time.After(time.Second):
+		t.Fatal("upstream connection was not accepted")
+	}
+}
+
+func connectBackend(t *testing.T, marker string) net.Listener {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				request, err := http.ReadRequest(bufio.NewReader(conn))
+				if err != nil || request.Method != http.MethodConnect {
+					return
+				}
+				_, _ = io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\n"+marker)
+				_, _ = io.Copy(conn, conn)
+			}()
+		}
+	}()
+	return listener
+}
+
+func openConnect(t *testing.T, address, host string) (*http.Response, net.Conn) {
+	t.Helper()
+	u, err := url.Parse(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := net.Dial("tcp", u.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", host, host); err != nil {
+		conn.Close()
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(conn)
+	response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodConnect})
+	if err != nil {
+		conn.Close()
+		t.Fatal(err)
+	}
+	response.Body = io.NopCloser(reader)
+	return response, conn
 }
 
 func mustURL(t *testing.T, raw string) *url.URL {

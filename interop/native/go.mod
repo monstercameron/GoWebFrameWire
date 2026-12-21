@@ -3,7 +3,7 @@ module github.com/monstercameron/GoWebFrameWire/interop/native
 go 1.28rc1
 
 require (
-	github.com/monstercameron/GoWebFrameWerks v1.14.2
+	github.com/monstercameron/GoWebFrameWerks v1.15.1
 	google.golang.org/grpc v1.75.1
 	google.golang.org/protobuf v1.36.6
 )
