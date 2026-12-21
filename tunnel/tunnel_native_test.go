@@ -4,12 +4,15 @@ package tunnel_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -29,11 +32,13 @@ type testAuthenticator struct{}
 func (testAuthenticator) Authenticate(context.Context, identity.Credential, string) (identity.Principal, identity.Outcome) {
 	return identity.Principal{
 		Subject: "caller-1", Tenant: "tenant-1", Issuer: "test-issuer", Audience: "wire-test",
+		GrantID: "grant-1", Revision: 1,
 		ExpiresAt: time.Now().Add(time.Hour),
 	}, identity.Allow()
 }
 
 func TestOpenAdmissionRoutesAndDelegatesOverOneConnection(t *testing.T) {
+	var logs bytes.Buffer
 	var dials, requests atomic.Int32
 	var gotAuth atomic.Value
 	var gotMetadata atomic.Value
@@ -74,6 +79,7 @@ func TestOpenAdmissionRoutesAndDelegatesOverOneConnection(t *testing.T) {
 			"/test.Service/Denied":  backendURL,
 		},
 		MetadataKeys: []string{"x-request-tag"},
+		Logger:       slog.New(slog.NewJSONHandler(&logs, nil)),
 		TLSConfig:    &tls.Config{RootCAs: rootPool},
 		Authorize: func(_ context.Context, p identity.Principal, method string, md grpcws.Metadata) identity.Outcome {
 			authorized.Add(1)
@@ -163,6 +169,185 @@ func TestOpenAdmissionRoutesAndDelegatesOverOneConnection(t *testing.T) {
 	}
 	if got := delegated.Load(); got != 1 {
 		t.Fatalf("delegation calls got %d, want 1", got)
+	}
+	if got := logs.String(); strings.Contains(got, "caller-token") {
+		t.Fatalf("per-call logs lack safe request/connection correlation or expose caller data: %s", got)
+	}
+	requestIDs, connectionIDs := make(map[string]bool), make(map[string]bool)
+	for _, line := range bytes.Split(bytes.TrimSpace(logs.Bytes()), []byte("\n")) {
+		var record struct {
+			Message      string `json:"msg"`
+			RequestID    string `json:"request_id"`
+			ConnectionID string `json:"connection_id"`
+		}
+		if err := json.Unmarshal(line, &record); err != nil {
+			t.Fatalf("decode tunnel log %q: %v", line, err)
+		}
+		if strings.HasPrefix(record.Message, "tunnel call") {
+			requestIDs[record.RequestID] = true
+			connectionIDs[record.ConnectionID] = true
+		}
+	}
+	if len(requestIDs) != 1 || len(connectionIDs) != 1 {
+		t.Fatalf("per-OPEN log IDs = requests %v, connections %v, want one shared ID of each on a socket", requestIDs, connectionIDs)
+	}
+	for id := range requestIDs {
+		if !strings.HasPrefix(id, "req-") {
+			t.Errorf("request ID = %q, want generated request ID", id)
+		}
+	}
+	for id := range connectionIDs {
+		if len(id) != 32 {
+			t.Errorf("connection ID = %q, want 128-bit opaque ID", id)
+		}
+	}
+}
+
+type grantAuthenticator struct{}
+
+func (grantAuthenticator) Authenticate(_ context.Context, credential identity.Credential, _ string) (identity.Principal, identity.Outcome) {
+	grant := strings.TrimPrefix(credential.Header().Get("Authorization"), "Bearer ")
+	if grant != "grant-a" && grant != "grant-b" && grant != "grant-short" {
+		return identity.Principal{}, identity.Unauthenticated()
+	}
+	expiresAt := time.Now().Add(time.Hour)
+	if grant == "grant-short" {
+		expiresAt = time.Now().Add(time.Second)
+	}
+	return identity.Principal{
+		Subject: grant, Tenant: "tenant-1", Issuer: "test-issuer", Audience: "wire-test",
+		GrantID: grant, Revision: 1, ExpiresAt: expiresAt,
+	}, identity.Allow()
+}
+
+func TestRevokeSessionClosesOnlyMatchingTunnel(t *testing.T) {
+	waitStarted := make(chan struct{})
+	waitCanceled := make(chan struct{})
+	backend := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if r.URL.Path == "/test.Service/Wait" {
+			w.Header().Set("Content-Type", "application/grpc")
+			w.Header().Add("Trailer", "Grpc-Status")
+			w.WriteHeader(http.StatusOK)
+			if _, err := w.Write([]byte{0, 0, 0, 0, 7, 'p', 'e', 'n', 'd', 'i', 'n', 'g'}); err != nil {
+				t.Error(err)
+				return
+			}
+			w.(http.Flusher).Flush()
+			close(waitStarted)
+			<-r.Context().Done()
+			close(waitCanceled)
+			return
+		}
+		w.Header().Set("Content-Type", "application/grpc")
+		w.Header().Add("Trailer", "Grpc-Status")
+		_, _ = w.Write(body)
+		w.Header().Set("Grpc-Status", "0")
+	}))
+	backend.EnableHTTP2 = true
+	backend.StartTLS()
+	t.Cleanup(backend.Close)
+	roots := x509.NewCertPool()
+	roots.AddCert(backend.Certificate())
+
+	bridge, err := tunnel.New(tunnel.Config{
+		Routes:    map[string]string{"/test.Service/Call": backend.URL, "/test.Service/Wait": backend.URL},
+		TLSConfig: &tls.Config{RootCAs: roots},
+		Authorize: func(context.Context, identity.Principal, string, grpcws.Metadata) identity.Outcome {
+			return identity.Allow()
+		},
+		Delegate: func(context.Context, identity.Principal, string, time.Time) (string, error) { return "delegated", nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bridge.Drain(context.Background()) })
+	server, err := wire.New(wire.WithAuthenticator("wire-test", grantAuthenticator{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapped := server.Wrap(bridge)
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		grant := strings.TrimPrefix(r.URL.Path, "/")
+		r.URL.Path = "/_fw/grpc-ws"
+		r.Header.Set("Authorization", "Bearer "+grant)
+		wrapped.ServeHTTP(w, r)
+	}))
+	t.Cleanup(front.Close)
+	newClient := func(path string) *grpcws.Client {
+		t.Helper()
+		client, err := grpcws.Dial(context.Background(), "ws"+strings.TrimPrefix(front.URL, "http")+path, grpcws.WithOrigin(front.URL))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = client.Close() })
+		return client
+	}
+	grantA, grantB, grantShort := newClient("/grant-a"), newClient("/grant-b"), newClient("/grant-short")
+	method, err := grpcws.NewMethod("/test.Service/Call", grpcws.UnaryMode, grpcws.StringCodec{}, grpcws.StringCodec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	call := func(client *grpcws.Client, value string) (string, error) {
+		return grpcws.UnaryMethod(ctx, client, method, value)
+	}
+	if got, err := call(grantA, "a"); err != nil || got != "a" {
+		t.Fatalf("grant A initial call = (%q, %v)", got, err)
+	}
+	if got, err := call(grantB, "b"); err != nil || got != "b" {
+		t.Fatalf("grant B initial call = (%q, %v)", got, err)
+	}
+	if got, err := call(grantShort, "short"); err != nil || got != "short" {
+		t.Fatalf("short grant initial call = (%q, %v)", got, err)
+	}
+	expiry := time.NewTimer(1100 * time.Millisecond)
+	select {
+	case <-expiry.C:
+	case <-ctx.Done():
+		t.Fatal("short grant expiry wait exceeded test deadline")
+	}
+	if _, err := call(grantShort, "after-expiry"); err == nil {
+		t.Fatal("expired grant socket remained usable")
+	}
+	waitMethod, err := grpcws.NewMethod("/test.Service/Wait", grpcws.UnaryMode, grpcws.StringCodec{}, grpcws.StringCodec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitResult := make(chan error, 1)
+	go func() {
+		_, err := grpcws.UnaryMethod(ctx, grantA, waitMethod, "wait")
+		waitResult <- err
+	}()
+	select {
+	case <-waitStarted:
+	case <-ctx.Done():
+		t.Fatal("upstream wait call did not start")
+	}
+	bridge.RevokeSession("grant-a", 1)
+	select {
+	case err := <-waitResult:
+		if err == nil {
+			t.Fatal("revoked in-flight call succeeded")
+		}
+	case <-ctx.Done():
+		t.Fatal("revocation did not stop the in-flight call")
+	}
+	select {
+	case <-waitCanceled:
+	case <-ctx.Done():
+		t.Fatal("revocation did not cancel the upstream request")
+	}
+	if _, err := call(grantA, "after-revoke"); err == nil {
+		t.Fatal("revoked grant A socket remained usable")
+	}
+	if got, err := call(grantB, "still-active"); err != nil || got != "still-active" {
+		t.Fatalf("unrelated grant B call = (%q, %v), want success", got, err)
 	}
 }
 
