@@ -32,7 +32,7 @@ jobs:
     env:
       GOWORK: 'off'
       GOTOOLCHAIN: go1.28rc1
-      WIRE_LOADREF_RESULTS: ${{ runner.temp }}/wire-reference-result.json
+      WIRE_LOADREF_RESULTS: wire-reference-result.json
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -73,6 +73,6 @@ jobs:
         with:
           name: wire-reference-budgets-${{ github.run_id }}
           path: |
-            ${{ runner.temp }}/wire-reference-result.json
+            wire-reference-result.json
             ${{ runner.temp }}/reference-host.txt
           if-no-files-found: warn
