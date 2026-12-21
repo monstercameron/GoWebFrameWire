@@ -14,10 +14,10 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/audit"
 	"github.com/monstercameron/GoWebFrameWire/identity"
 	"github.com/monstercameron/GoWebFrameWire/trace"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 type eventRecorder struct {

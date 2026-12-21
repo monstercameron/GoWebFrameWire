@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/identity"
 	"github.com/monstercameron/GoWebFrameWire/operator"
 	"github.com/monstercameron/GoWebFrameWire/render"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 func TestStatusReadsScopedOperatorMonitorOverTLS(t *testing.T) {

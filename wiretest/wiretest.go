@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/identity"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 // Caller emulates one bearer credential for tests. The application must

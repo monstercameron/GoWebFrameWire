@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/monstercameron/GoWebFrameWire"
+	"github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 func TestChainOrderAndEarlyReturn(t *testing.T) {

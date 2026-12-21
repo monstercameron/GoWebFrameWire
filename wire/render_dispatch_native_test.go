@@ -16,8 +16,8 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/identity"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 type shellRecorder struct {

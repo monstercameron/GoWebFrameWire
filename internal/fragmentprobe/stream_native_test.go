@@ -24,9 +24,9 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/h"
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/fragment"
 	"github.com/monstercameron/GoWebFrameWire/htmlex"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 func TestHTMLeXStreamThroughWireProxy(t *testing.T) {

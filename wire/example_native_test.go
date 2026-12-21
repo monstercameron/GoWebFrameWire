@@ -9,8 +9,8 @@ import (
 	"net/http/httptest"
 	"strings"
 
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/config"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 func ExampleServer_Wrap() {

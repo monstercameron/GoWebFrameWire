@@ -16,26 +16,26 @@ Follow the [v1 delivery plan](https://github.com/monstercameron/GoWebFrameWire/i
 Use Go 1.28rc1 or a compatible newer toolchain. Inside a Go module, run
 
 ```sh
-go get github.com/monstercameron/GoWebFrameWire
+go get github.com/monstercameron/GoWebFrameWire/wire
 ```
 
-Import `wire "github.com/monstercameron/GoWebFrameWire"`. Pin the current release with `@v0.1.0`:
+Import `"github.com/monstercameron/GoWebFrameWire/wire"`; the package name is `wire`. The repository root holds only the module definition and documentation, and every package lives in its own directory. Pin the current release with `@v0.2.0`:
 
 ```sh
-go get github.com/monstercameron/GoWebFrameWire@v0.1.0
+go get github.com/monstercameron/GoWebFrameWire/wire@v0.2.0
 ```
 
 The optional modules are tagged separately. Add only the ones you use:
 
 ```sh
-go get github.com/monstercameron/GoWebFrameWire/providers/sql@v0.1.0      # SQLite, PostgreSQL and MySQL providers
-go get github.com/monstercameron/GoWebFrameWire/mcp@v0.1.0                # MCP resource adapter
-go get github.com/monstercameron/GoWebFrameWire/socket@v0.1.0             # application WebSockets
-go get github.com/monstercameron/GoWebFrameWire/providers/s3@v0.1.0       # S3 object signer
-go get github.com/monstercameron/GoWebFrameWire/providers/sql/mcpfeed@v0.1.0
+go get github.com/monstercameron/GoWebFrameWire/providers/sql@v0.2.0      # SQLite, PostgreSQL and MySQL providers
+go get github.com/monstercameron/GoWebFrameWire/mcp@v0.2.0                # MCP resource adapter
+go get github.com/monstercameron/GoWebFrameWire/socket@v0.2.0             # application WebSockets
+go get github.com/monstercameron/GoWebFrameWire/providers/s3@v0.2.0       # S3 object signer
+go get github.com/monstercameron/GoWebFrameWire/providers/sql/mcpfeed@v0.2.0
 ```
 
-Use `@main` for the latest merged development APIs. The native server wraps `http.Handler` and supports graceful drain, protected routes, scoped identities, Werks session cookies and dependency probes. See the [server example](example_native_test.go) and [tested upstream contracts](docs/upstream-fixtures.md). These APIs can change before v1.
+Use `@main` for the latest merged development APIs. The native server wraps `http.Handler` and supports graceful drain, protected routes, scoped identities, Werks session cookies and dependency probes. See the [server example](wire/example_native_test.go) and [tested upstream contracts](docs/upstream-fixtures.md). These APIs can change before v1.
 
 The [fw adapter](docs/fw-adapter.md) validates application settings, reads protected HTTPS status and plans or applies reviewed SQL migrations. It builds separately so the Werks CLI and Wire root stay independent of the database drivers. Werks v1.15.0 integrates it through `fw check --wire`, `fw serve`, `fw status` and `fw migrate plan|apply` ([Werks PR #123](https://github.com/monstercameron/GoWebFrameWerks/pull/123)).
 
@@ -93,7 +93,7 @@ Pass `wire.WithRPCMetrics(rpc.NewMetricsRegistry())` to `wire.New` and keep the 
 
 Use `trace.Wrap(s.Wrap(handler), false)` to propagate a W3C version-00 trace with local sampling disabled. The outer wrapper replaces inbound trace headers and removes baggage and vendor state. Read `rpc.TraceFromContext(ctx)` in handlers. Each RPC invocation gets its own span ID. Use `trace.InjectHTTP(ctx, req.Header)` and attach the returned context to an outbound request. The caller owns exporting spans and metrics.
 
-For mandatory auditing, call `audit.Before(ctx, op, sink, effect)` **after** checking resource access. It records an attempt and blocks the effect on sink failure, cancellation or credential expiry. Use the same application transaction for both writes when they must commit together. The [protected action test](telemetry_native_test.go) shows the separate audit sink and diagnostic logger.
+For mandatory auditing, call `audit.Before(ctx, op, sink, effect)` **after** checking resource access. It records an attempt and blocks the effect on sink failure, cancellation or credential expiry. Use the same application transaction for both writes when they must commit together. The [protected action test](wire/telemetry_native_test.go) shows the separate audit sink and diagnostic logger.
 
 ## Rendering on main
 
@@ -139,7 +139,7 @@ opts := append([]app.HandlerOption{app.WithHealthChecks("/healthz", "/readyz")},
 handler := w.Wrap(a.Handler(opts...))
 ```
 
-Serve `handler` through your HTTP server. Call `w.BeginDrain` before HTTP shutdown and `w.Shutdown` under the same fresh deadline to flush diagnostics. Use `w.Binding()` for local `rpc.Invoke`. The [integration test](integration_native_test.go) shows how to charge once when a protected route invokes the same query. The typed service still [checks each resource](ideas.md#one-policy-across-transports). Register SSE streams with `wire.WithStream` and uploads with `wire.WithUpload`. Keep the canonical `/_fw/rpc/` path inside `w.Wrap` for admission before reading the body or opening a stream. For progressive forms, use `wire.WithForm` and mount `w.FormHandler(proc.Name)` at `proc.Endpoint` inside the same wrapper. The [form tests](form_native_test.go) exercise both form and JSON dispatch.
+Serve `handler` through your HTTP server. Call `w.BeginDrain` before HTTP shutdown and `w.Shutdown` under the same fresh deadline to flush diagnostics. Use `w.Binding()` for local `rpc.Invoke`. The [integration test](wire/integration_native_test.go) shows how to charge once when a protected route invokes the same query. The typed service still [checks each resource](ideas.md#one-policy-across-transports). Register SSE streams with `wire.WithStream` and uploads with `wire.WithUpload`. Keep the canonical `/_fw/rpc/` path inside `w.Wrap` for admission before reading the body or opening a stream. For progressive forms, use `wire.WithForm` and mount `w.FormHandler(proc.Name)` at `proc.Endpoint` inside the same wrapper. The [form tests](wire/form_native_test.go) exercise both form and JSON dispatch.
 
 Wire targets Go 1.28, currently in preview. **Use the Go standard library directly wherever possible.** Reuse Werks' existing contracts, add small helpers for gaps and keep provider-specific code behind narrow interfaces. The goal is to minimize the API Wire has to support.
 

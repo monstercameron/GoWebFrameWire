@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
-	wire "github.com/monstercameron/GoWebFrameWire"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 func TestRPCMetricsSettleAfterPanic(t *testing.T) {

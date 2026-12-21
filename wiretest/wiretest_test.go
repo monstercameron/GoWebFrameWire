@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/cache"
 	"github.com/monstercameron/GoWebFrameWire/identity"
 	"github.com/monstercameron/GoWebFrameWire/store"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 	"github.com/monstercameron/GoWebFrameWire/wiretest"
 )
 

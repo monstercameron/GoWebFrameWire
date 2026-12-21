@@ -14,10 +14,10 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/delivery"
 	"github.com/monstercameron/GoWebFrameWire/identity"
 	"github.com/monstercameron/GoWebFrameWire/render"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 // AccessCheck applies the application's operator role and app scope policy.

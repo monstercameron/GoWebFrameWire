@@ -17,9 +17,9 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rpc/grpcws"
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/identity"
 	"github.com/monstercameron/GoWebFrameWire/tunnel"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 // TestReferenceServiceRechecksNativeAndTunnelCalls runs direct HTTP/2 gRPC
