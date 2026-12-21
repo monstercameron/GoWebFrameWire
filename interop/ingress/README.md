@@ -26,10 +26,15 @@ directly from Go using the [shared message and codec](shared/echo.go).
 It also runs two text echo controls. Without the opt-in, ordinary module
 tests still check that invalid terminal statuses cannot release unary data.
 
-This serial unary adapter exists only in the fixture. Werks v1.14.2 accepts
-HTTP/1.1 Upgrade on its native server. The fixture uses public Werks frames
-and a custom binary codec to exercise HTTP/2. Production multiplexing,
-authorization and generated protobuf calls through Chromium remain open.
+This serial unary adapter exists only in the fixture. It proves browser to
+ingress and ingress to fixture backend Extended CONNECT, plus the fixture's
+HTTP/2 gRPC response and trailers. It does not prove Wire's production
+`tunnel.Bridge` through an ingress: Werks v1.16.0 still documents its native
+`grpcws` handshake as HTTP/1.1 Upgrade and explicitly says RFC 8441 is not
+implemented. The `h1` mode below is an ordinary text WebSocket fallback; it
+does not carry typed calls. Production multiplexing, typed writes over
+fallback, duplex calls and generated protobuf calls through Chromium remain
+unproven.
 
 ## Manual diagnostics
 
@@ -136,7 +141,27 @@ BACKEND websocket_frame opcode=8 bytes=16
 The `h1` control is not evidence of two-hop RFC 8441. Use `h2` for that claim;
 keep `h1` as separately identified fallback evidence. Both modes forwarded a
 text frame and the browser close frame. The `h1` control does not run the typed
-call.
+call, and makes no claim that fallback is suitable for typed writes or duplex
+methods.
+
+## Production integration boundary
+
+The fixture above is a reference probe, not a selected ingress deployment.
+Werks v1.16.0 was inspected directly (`docs/grpc-ws-v1.md`): its native
+handshake remains HTTP/1.1 Upgrade, and its spec explicitly says this does not
+imply RFC 8441. Werks issue #94 remains open for that missing path.
+Consequently the fixture cannot establish HTTP/2 CONNECT at the production
+bridge hop or prove trailers, half-close, cancellation, server-first delivery
+and drain over each production ingress path. Run this matrix again when the
+bridge exposes Extended CONNECT and a deployment ingress is selected.
+
+Wire's `tunnel` tests exercise the real `grpcws` client against a TLS HTTP/2
+service, including an allowed and denied method on one socket, no dial for
+denied and unregistered calls, caller credential rejection, delegation,
+cancellation and drain. They do not implement the application service's
+object ownership or shared quota policy. The service must enforce those rules
+for native direct calls and tunneled calls; this fixture cannot show that a
+real app shares those checks or charges quota once.
 
 The typed run uses the same Chromium and Playwright versions above. Chromium
 reported `grpc-ws.v1` open, sent OPEN, DATA and HALF_CLOSE for stream 1, then
