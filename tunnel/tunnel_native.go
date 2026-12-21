@@ -78,7 +78,12 @@ type grantKey struct {
 	revision uint64
 }
 
-type cancelRegistration struct{ cancel context.CancelFunc }
+type cancelRegistration struct {
+	cancel context.CancelFunc
+	once   sync.Once
+}
+
+func (r *cancelRegistration) stop() { r.once.Do(r.cancel) }
 
 type connectionKey struct{}
 
@@ -283,7 +288,7 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = controller.SetReadDeadline(time.Now())
 		_ = controller.SetWriteDeadline(time.Now())
 	}}
-	stopExpiry := context.AfterFunc(sessionCtx, registration.cancel)
+	stopExpiry := context.AfterFunc(sessionCtx, registration.stop)
 	defer stopExpiry()
 	b.mu.Lock()
 	if _, revoked := b.revoked[key]; revoked {
@@ -324,17 +329,23 @@ func (b *Bridge) RevokeSession(grantID string, revision uint64) {
 	key := grantKey{id: grantID, revision: revision}
 	b.mu.Lock()
 	b.revoked[key] = struct{}{}
-	sockets := b.sockets[key]
-	cancels := b.cancels[key]
+	sockets := make([]*trackedConn, 0, len(b.sockets[key]))
+	for conn := range b.sockets[key] {
+		sockets = append(sockets, conn)
+	}
+	cancels := make([]*cancelRegistration, 0, len(b.cancels[key]))
+	for registration := range b.cancels[key] {
+		cancels = append(cancels, registration)
+	}
 	delete(b.sockets, key)
 	if b.inflight[key] == 0 {
 		delete(b.revoked, key)
 	}
 	b.mu.Unlock()
-	for registration := range cancels {
-		registration.cancel()
+	for _, registration := range cancels {
+		registration.stop()
 	}
-	for conn := range sockets {
+	for _, conn := range sockets {
 		_ = conn.Close()
 	}
 }
