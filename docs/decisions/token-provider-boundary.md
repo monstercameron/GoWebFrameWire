@@ -43,7 +43,7 @@ The Wire root module pins Werks `v1.14.2`. Inspection of that exact module found
 - `auth.AccountLockout` has bounded in-memory state and policy controls. No shared-store adapter contract was found in the pinned release.
 - Wire's current `identity.Authenticator` contract is sufficient to verify credentials issued elsewhere. Its `Outcome` already distinguishes allowed, denied, unauthenticated and unavailable results.
 
-Wire issue #44, the shared sessions, grants and revocations prerequisite, is closed. The `session` tests now exercise two independent Wire session adapters using Werks `CookieCodec` and an application-owned store contract. They cover overlapping key rotation, exact configured audience, cookie expiry/revocation, ambiguous cookies and redacted store outage. A test-only shared lifecycle authority also exercises cross-instance one-time challenge consumption, expiry, refresh replay and family revocation. These fixtures establish the expected shared-store semantics; they are not a production durable provider, WebAuthn ceremony, or a claim that Werks' process-local `ChallengeStore` became distributed. Applications must implement these operations atomically in their own shared authority.
+Wire issue #44, the shared sessions, grants and revocations prerequisite, is closed. The `providers/sql/authlifecycle` integration test exercises two independent Wire session adapters using Werks `CookieCodec` and app-owned PostgreSQL session, challenge and refresh tables. It covers overlapping key rotation, exact configured audience, cookie expiry/revocation, ambiguous credentials, a real identity-store connection outage, cross-instance one-time challenge consumption and expiry, refresh replay and grant-family revocation. A separate Chromium test uses Werks' `ChallengeStore`, `VerifyRegistration` and `VerifyAssertion` with a virtual authenticator to register and sign in, then rejects replayed registration and assertion challenges. These are reproducible test fixtures, not a production token provider, or a claim that Werks' process-local `ChallengeStore` became distributed. Applications must implement these operations atomically in their own shared authority.
 
 ## Reproduction
 
@@ -55,7 +55,7 @@ rg -n "type (CookieCodec|SessionStore|ChallengeStore|AccountLockout)|func (Verif
 rg -n "type Authenticator interface|type Outcome|func (Allow|Deny|Unavailable|Unauthenticated)" identity
 ```
 
-The first command reports `v1.14.2`; the source search locates the APIs listed above. The session tests use two independently constructed adapters and one app-owned shared-store fixture, not a database-backed durable provider. The challenge and refresh lifecycle test is likewise a deterministic app-owned authority fixture. Production database semantics, a real passkey ceremony across hosts, and fleet-wide lockout remain outside this evaluation and need a concrete application provider before they can be claimed.
+The first command reports `v1.14.2`; the source search locates the APIs listed above. PostgreSQL and Chromium tests run against app-owned test fixtures, not a production token provider or passkey account service. Fleet-wide lockout remains outside this evaluation and needs a concrete application provider before it can be claimed.
 
 ## Consequences
 

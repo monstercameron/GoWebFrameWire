@@ -314,6 +314,7 @@ type resourceClaims struct {
 	Tenant   string   `json:"tenant"`
 	Client   string   `json:"client"`
 	Grant    string   `json:"grant"`
+	Scopes   []string `json:"scope"`
 	Expiry   int64    `json:"exp"`
 }
 
@@ -341,14 +342,16 @@ func (a signedResourceAuthenticator) Authenticate(_ context.Context, credential 
 	}
 	return identity.Principal{
 		Subject: claims.Subject, Tenant: claims.Tenant, ClientID: claims.Client,
-		Issuer: claims.Issuer, Audience: claims.Audience[0], GrantID: claims.Grant,
+		Issuer: claims.Issuer, Audience: claims.Audience[0], GrantID: claims.Grant, Scopes: claims.Scopes,
 		Revision: 1, Delegated: true, ExpiresAt: time.Unix(claims.Expiry, 0),
 	}, identity.Allow()
 }
 
 func TestProtectEnforcesSignedExactAudienceForSameIssuerAndHost(t *testing.T) {
 	key := []byte("test-only-resource-signing-key")
-	server, err := wire.New(wire.WithAuthenticator(testResource, signedResourceAuthenticator{key: key}))
+	const applicationResource = "https://mcp.example.test/app"
+	verifier := signedResourceAuthenticator{key: key}
+	server, err := wire.New(wire.WithAuthenticator(testResource, verifier))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,8 +362,8 @@ func TestProtectEnforcesSignedExactAudienceForSameIssuerAndHost(t *testing.T) {
 	})
 	u, _ := url.Parse(testResource)
 	var calls int
-	handler, err := protect(ResourceConfig{
-		URL: u, ApplicationAudience: "https://mcp.example.test/app", Issuers: []string{"https://auth.example.test"},
+	mcpHandler, err := protect(ResourceConfig{
+		URL: u, ApplicationAudience: applicationResource, Issuers: []string{"https://auth.example.test"},
 		Origins: []string{"https://app.example.test"},
 	}, server, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls++
@@ -369,45 +372,70 @@ func TestProtectEnforcesSignedExactAudienceForSameIssuerAndHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ingress := httptest.NewTLSServer(handler)
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", mcpHandler)
+	mux.HandleFunc("/app", func(w http.ResponseWriter, r *http.Request) {
+		credential, err := identity.NewCredential(r.Header)
+		if err != nil {
+			http.Error(w, "authentication required", http.StatusUnauthorized)
+			return
+		}
+		principal, outcome := verifier.Authenticate(r.Context(), credential, applicationResource)
+		if err := outcome.Err(); err != nil {
+			http.Error(w, "authentication required", http.StatusUnauthorized)
+			return
+		}
+		if principal.Issuer != "https://auth.example.test" {
+			http.Error(w, "authentication required", http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	ingress := httptest.NewTLSServer(mux)
 	t.Cleanup(ingress.Close)
 	for _, tc := range []struct {
 		name      string
 		audiences []string
 		issuer    string
 		expiry    time.Time
-		want      int
+		wantMCP   int
+		wantApp   int
 	}{
-		{name: "intended MCP resource", audiences: []string{testResource}, issuer: "https://auth.example.test", expiry: time.Now().Add(time.Minute), want: http.StatusNoContent},
-		{name: "same issuer and host application audience", audiences: []string{"https://mcp.example.test/app"}, issuer: "https://auth.example.test", expiry: time.Now().Add(time.Minute), want: http.StatusUnauthorized},
-		{name: "dual audience rejected before projection", audiences: []string{testResource, "https://mcp.example.test/app"}, issuer: "https://auth.example.test", expiry: time.Now().Add(time.Minute), want: http.StatusUnauthorized},
-		{name: "expired token", audiences: []string{testResource}, issuer: "https://auth.example.test", expiry: time.Now().Add(-time.Minute), want: http.StatusUnauthorized},
-		{name: "untrusted issuer", audiences: []string{testResource}, issuer: "https://other.example.test", expiry: time.Now().Add(time.Minute), want: http.StatusUnauthorized},
+		{name: "MCP token only at MCP resource", audiences: []string{testResource}, issuer: "https://auth.example.test", expiry: time.Now().Add(time.Minute), wantMCP: http.StatusNoContent, wantApp: http.StatusUnauthorized},
+		{name: "application token only at app resource", audiences: []string{applicationResource}, issuer: "https://auth.example.test", expiry: time.Now().Add(time.Minute), wantMCP: http.StatusUnauthorized, wantApp: http.StatusNoContent},
+		{name: "dual audience rejected at both endpoints", audiences: []string{testResource, applicationResource}, issuer: "https://auth.example.test", expiry: time.Now().Add(time.Minute), wantMCP: http.StatusUnauthorized, wantApp: http.StatusUnauthorized},
+		{name: "expired token rejected at both endpoints", audiences: []string{testResource}, issuer: "https://auth.example.test", expiry: time.Now().Add(-time.Minute), wantMCP: http.StatusUnauthorized, wantApp: http.StatusUnauthorized},
+		{name: "untrusted issuer", audiences: []string{testResource}, issuer: "https://other.example.test", expiry: time.Now().Add(time.Minute), wantMCP: http.StatusUnauthorized, wantApp: http.StatusUnauthorized},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			token := signResourceToken(t, key, resourceClaims{
 				Issuer: tc.issuer, Audience: tc.audiences, Subject: "alice", Tenant: "tenant-a",
 				Client: "client-a", Grant: "grant-a", Expiry: tc.expiry.Unix(),
 			})
-			req, err := http.NewRequest(http.MethodPost, ingress.URL+"/mcp", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			req.Host = "mcp.example.test"
-			req.Header.Set("Origin", "https://app.example.test")
-			req.Header.Set("Authorization", "Bearer "+token)
-			response, err := ingress.Client().Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			response.Body.Close()
-			if response.StatusCode != tc.want {
-				t.Fatalf("status = %d, want %d", response.StatusCode, tc.want)
+			for _, endpoint := range []struct {
+				path string
+				want int
+			}{{"/mcp", tc.wantMCP}, {"/app", tc.wantApp}} {
+				req, err := http.NewRequest(http.MethodPost, ingress.URL+endpoint.path, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Host = "mcp.example.test"
+				req.Header.Set("Origin", "https://app.example.test")
+				req.Header.Set("Authorization", "Bearer "+token)
+				response, err := ingress.Client().Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				response.Body.Close()
+				if response.StatusCode != endpoint.want {
+					t.Fatalf("%s status = %d, want %d", endpoint.path, response.StatusCode, endpoint.want)
+				}
 			}
 		})
 	}
 	if calls != 1 {
-		t.Fatalf("downstream calls = %d, want only the intended audience", calls)
+		t.Fatalf("MCP downstream calls = %d, want only the MCP audience", calls)
 	}
 }
 

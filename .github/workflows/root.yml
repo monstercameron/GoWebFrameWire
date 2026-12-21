@@ -9,6 +9,31 @@ permissions:
   contents: read
 
 jobs:
+  passkeys-browser:
+    # Playwright 1.59.1 does not provide browser dependencies for Ubuntu 26.04.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Playwright and Chromium
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/wire-playwright" --no-save playwright@1.59.1
+          node "$RUNNER_TEMP/wire-playwright/node_modules/playwright/cli.js" install chromium --with-deps
+          echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/wire-playwright/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+          chromium_path=$(node -e 'console.log(require(process.argv[1]).chromium.executablePath())' "$RUNNER_TEMP/wire-playwright/node_modules/playwright")
+          echo "CHROMIUM_PATH=$chromium_path" >> "$GITHUB_ENV"
+      - name: Run Werks passkey registration and sign-in in Chromium
+        env:
+          GOWORK: 'off'
+          GOTOOLCHAIN: go1.28rc1
+        run: go test -count=1 -timeout=120s -run '^TestWerksPasskeyRegistrationAndSignInInChromium$' ./session
   databases:
     runs-on: ubuntu-latest
     services:
@@ -137,6 +162,15 @@ jobs:
             go -C "$dir" test -count=1 ./...
             go -C "$dir" test -race -count=1 ./...
           done < "$RUNNER_TEMP/wire-modules.tsv"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run official MCP conformance at the protected TLS ingress
+        env:
+          GOWORK: 'off'
+          GOTOOLCHAIN: go1.28rc1
+          WIRE_MCP_CONFORMANCE: '1'
+        run: go -C mcp test -count=1 -timeout=90s -run '^TestOfficialMCPConformance$' .
       - name: Verify portable Wasm modules
         shell: bash
         run: |
