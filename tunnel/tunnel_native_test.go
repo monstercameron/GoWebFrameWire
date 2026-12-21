@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,6 +30,29 @@ import (
 
 type testAuthenticator struct{}
 
+type synchronizedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *synchronizedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *synchronizedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (b *synchronizedBuffer) Bytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return bytes.Clone(b.buf.Bytes())
+}
+
 func (testAuthenticator) Authenticate(context.Context, identity.Credential, string) (identity.Principal, identity.Outcome) {
 	return identity.Principal{
 		Subject: "caller-1", Tenant: "tenant-1", Issuer: "test-issuer", Audience: "wire-test",
@@ -38,7 +62,7 @@ func (testAuthenticator) Authenticate(context.Context, identity.Credential, stri
 }
 
 func TestOpenAdmissionRoutesAndDelegatesOverOneConnection(t *testing.T) {
-	var logs bytes.Buffer
+	var logs synchronizedBuffer
 	var dials, requests atomic.Int32
 	var gotAuth atomic.Value
 	var gotMetadata atomic.Value
