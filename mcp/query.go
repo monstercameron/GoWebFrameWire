@@ -37,7 +37,7 @@ func WithQueryTool[Args, In, Out, Result any](
 		}
 		binding := c.wire.Binding()
 		install := func(server *sdk.Server) error {
-			sdk.AddTool(server, &sdk.Tool{Name: name}, func(ctx context.Context, _ *sdk.CallToolRequest, args Args) (*sdk.CallToolResult, Result, error) {
+			sdk.AddTool(server, &sdk.Tool{Name: name, Description: "Calls the " + name + " read query."}, func(ctx context.Context, _ *sdk.CallToolRequest, args Args) (*sdk.CallToolResult, Result, error) {
 				var zero Result
 				if err := ctx.Err(); err != nil {
 					return nil, zero, err
