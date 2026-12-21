@@ -1,3 +1,5 @@
+//go:build !js || !wasm
+
 // Command loadref runs a two-process Wire tunnel pressure fixture.
 package main
 
