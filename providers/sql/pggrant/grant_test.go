@@ -16,12 +16,12 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/delivery"
 	"github.com/monstercameron/GoWebFrameWire/identity"
 	sqlstore "github.com/monstercameron/GoWebFrameWire/providers/sql"
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/internal/pgtest"
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/postgres"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 type revisionFunc func(context.Context, identity.Principal) (uint64, error)

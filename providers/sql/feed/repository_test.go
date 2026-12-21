@@ -16,13 +16,13 @@ import (
 
 	drivermysql "github.com/go-sql-driver/mysql"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
-	wire "github.com/monstercameron/GoWebFrameWire"
 	sqlstore "github.com/monstercameron/GoWebFrameWire/providers/sql"
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/feed"
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/mysql"
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/postgres"
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/sqlite"
 	"github.com/monstercameron/GoWebFrameWire/store"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 func TestRepository(t *testing.T) {

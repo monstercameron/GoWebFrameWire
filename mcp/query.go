@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/identity"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )

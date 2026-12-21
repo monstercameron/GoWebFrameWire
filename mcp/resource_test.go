@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/identity"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 const testResource = "https://mcp.example.test/mcp"

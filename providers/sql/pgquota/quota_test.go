@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/identity"
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/internal/pgtest"
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/postgres"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 func TestNewValidation(t *testing.T) {
