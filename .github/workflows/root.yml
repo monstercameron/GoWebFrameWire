@@ -197,7 +197,9 @@ jobs:
           cp wire/chain_test.go "$RUNNER_TEMP/consumer/"
           cd "$RUNNER_TEMP/consumer"
           go mod init example.com/consumer
-          export GOPROXY=direct GOSUMDB=off
+          # Fetch the exact commit under test directly; GOPRIVATE skips the
+          # checksum database for Wire only, so the toolchain stays verified.
+          export GOPRIVATE=github.com/monstercameron/GoWebFrameWire
           go get github.com/monstercameron/GoWebFrameWire/wire@${{ github.sha }}
           go mod tidy
           go mod verify
