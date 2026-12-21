@@ -1,0 +1,59 @@
+name: Parser fuzz smoke
+
+on:
+  pull_request:
+    paths:
+      - '**/*.go'
+      - '.github/workflows/fuzz.yml'
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    env:
+      GOWORK: 'off'
+      WIRE_GO: go1.28rc1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - name: Select Go 1.28 release candidate
+        run: echo "GOTOOLCHAIN=$WIRE_GO" >> "$GITHUB_ENV"
+      - name: Run bounded parser fuzz targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          while IFS=' ' read -r dir target; do
+            echo "Fuzzing $dir $target"
+            (cd "$dir" && go test -run='^$' -fuzz="^${target}$" -fuzztime=15s -parallel=1 .)
+          done <<'EOF'
+          . FuzzDecode
+          . FuzzParseSecretRef
+          . FuzzVerifyCursor
+          . FuzzParseAcceptEncoding
+          . FuzzDecodeRequestExclusions
+          . FuzzCanonicalOrigin
+          . FuzzGatewayHost
+          . FuzzExtract
+          . FuzzParseModuleDirectives
+          mcp FuzzParseApprovalPageBase
+          mcp FuzzCanonicalEndpoint
+          internal/fwbridge FuzzDecodeSnapshot
+          internal/fwbridge FuzzValidStatusURL
+          tunnel FuzzTunnelMethod
+          tunnel FuzzTunnelMetadataKey
+          tunnel FuzzTunnelMetadataValue
+          tunnel FuzzTunnelBearer
+          interop/native FuzzGRPCWSLifecycleSequence
+          interop/native FuzzPinnedGRPCWSFramePayloadDecoders
+          providers/sql/examples/webhook FuzzDecodeCallback
+          providers/sql/internal/fwmigrate FuzzParseMigrationDocument
+          EOF

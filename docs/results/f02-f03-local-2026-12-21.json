@@ -60,6 +60,52 @@
     {"target":"interop/native.FuzzPinnedGRPCWSFramePayloadDecoders","duration":"10s","executions":67534,"result":"PASS"}
   ],
   "fuzz_command_options": "go test -run='^$' -fuzz='<target>' -fuzztime=10s -parallel=1; GOWORK=off; GOTOOLCHAIN=go1.28rc1",
+  "f02_pressure_soak": {
+    "command": "WIRE_PRESSURE_DURATION=20m WIRE_PRESSURE_SIZES=2,8,16 WIRE_PRESSURE_RESULTS=docs/results/f02-local-20m.json GOWORK=off GOTOOLCHAIN=go1.28rc1 go test -timeout=30m -run '^TestWireLocalPressureSoak$' -count=1 -v .",
+    "result": "PASS",
+    "raw_result": "docs/results/f02-local-20m.json",
+    "size_per_instance": [2, 8, 16],
+    "events": [79963, 319878, 639653],
+    "errors": [0, 0, 0],
+    "p99_upper_bound": ["2ms", "2ms", "2ms"],
+    "goroutine_growth_after_close": [-1, 2, 1],
+    "rolling_restart": {
+      "wire_server_drain": "472.2µs",
+      "recovery_to_first_event": "21.2937ms",
+      "surviving_instance_continued": true
+    },
+    "limitations": "Local Windows/ARM64 loopback fixture; Gateway-to-Wire backend hop uses HTTP/1.1. It does not represent reference hardware, ingress, 500 idle connections, 4,000 active streams or the 24-hour runs."
+  },
+  "f03_fuzz_two_minute": {
+    "command": "GOWORK=off GOTOOLCHAIN=go1.28rc1 go test -run '^$' -fuzz '^<target>$' -fuzztime=2m -parallel=1 -cover . (run from each owning module directory)",
+    "result": "PASS",
+    "targets": [
+      "config.FuzzDecode",
+      "config.FuzzParseSecretRef",
+      "store.FuzzVerifyCursor",
+      "compresshttp.FuzzParseAcceptEncoding",
+      "compresshttp.FuzzDecodeRequestExclusions",
+      "boundary.FuzzCanonicalOrigin",
+      "gateway.FuzzGatewayHost",
+      "trace.FuzzExtract",
+      "internal/check.FuzzParseModuleDirectives",
+      "mcp.FuzzParseApprovalPageBase",
+      "mcp.FuzzCanonicalEndpoint",
+      "internal/fwbridge.FuzzDecodeSnapshot",
+      "internal/fwbridge.FuzzValidStatusURL",
+      "tunnel.FuzzTunnelMethod",
+      "tunnel.FuzzTunnelMetadataKey",
+      "tunnel.FuzzTunnelMetadataValue",
+      "tunnel.FuzzTunnelBearer",
+      "interop/native.FuzzGRPCWSLifecycleSequence",
+      "interop/native.FuzzPinnedGRPCWSFramePayloadDecoders",
+      "providers/sql/examples/webhook.FuzzDecodeCallback",
+      "providers/sql/internal/fwmigrate.FuzzParseMigrationDocument"
+    ],
+    "coverage_observations": "Per-target package coverage was emitted by go test -cover. Examples: config decode 58.2%, config secret reference 56%+, store cursor 15.2%, origin 24.3%, gateway host 16.8%, trace extraction 18.4%, module directives 7.9%, WebSocket lifecycle 4.7%.",
+    "crashing_inputs": 0,
+    "notes": "An initial FuzzCanonicalEndpoint property compared URL.String with raw input after calling canonicalEndpoint on a parsed URL; it exposed a test-property mismatch for mixed-case schemes. The target now fuzzes parseApprovalPageBase, which checks the raw canonical representation, and retains the mixed-case scheme seed."
+  },
   "fuzz_crash_inputs": 0,
-  "fuzz_limitations": "Local fuzz cache was not committed because no failing/minimized regression input was found. Ten-second runs are not release qualification."
+  "fuzz_limitations": "Two-minute fuzz runs are bounded robustness evidence, not release qualification. Fuzz cache corpora are not committed except minimized regression inputs."
 }

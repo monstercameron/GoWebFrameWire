@@ -17,6 +17,30 @@ import (
 	"github.com/monstercameron/GoWebFrameWire/render"
 )
 
+func FuzzDecodeSnapshot(f *testing.F) {
+	f.Add([]byte(`{"application_id":"feed","ready":true,"degraded":false,"active_http_requests":0,"active_sse":0,"checks":[],"unhealthy_checks":0,"dropped_logs":0,"draining":false,"subscribers":0}`), "feed")
+	f.Add([]byte(`{"application_id":null}`), "feed")
+	f.Add([]byte{0xff, '{', '}'}, "feed")
+	f.Fuzz(func(t *testing.T, body []byte, app string) {
+		if len(body) > maxStatusBodyBytes+1 || len(app) > 1024 {
+			t.Skip()
+		}
+		_, _ = decodeSnapshot(body, app)
+	})
+}
+
+func FuzzValidStatusURL(f *testing.F) {
+	for _, seed := range []string{"https://status.example.test/status", "http://status.example.test", "https://user@status.example.test", "https://status.example.test/?token=x", ""} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		if len(raw) > 4096 {
+			t.Skip()
+		}
+		_ = validStatusURL(raw)
+	})
+}
+
 func TestStatusGetsScopedSnapshotOverTrustedHTTPS(t *testing.T) {
 	const body = `{"application_id":"feed-a","ready":true,"degraded":false,"active_http_requests":2,"active_sse":1,"checks":3,"unhealthy_checks":0,"dropped_logs":3,"draining":false,"subscribers":1,"rpc":{"requests":8,"errors":1,"in_flight":2}}`
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

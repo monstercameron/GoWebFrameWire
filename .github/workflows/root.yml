@@ -184,6 +184,12 @@ jobs:
           done < "$RUNNER_TEMP/wire-modules.tsv"
           GOOS=js GOARCH=wasm go -C interop/ingress vet ./shared ./browserwasm
           GOOS=js GOARCH=wasm go -C interop/ingress build -o "$RUNNER_TEMP/ingress.wasm" ./browserwasm
+      - name: Exercise the local two-instance HTTP/2 pressure fixture
+        env:
+          WIRE_PRESSURE_DURATION: 30s
+          WIRE_PRESSURE_SIZES: 2
+          WIRE_PRESSURE_RESULTS: ${{ runner.temp }}/wire-pressure-ci.json
+        run: go test -count=1 -run '^TestWireLocalPressureSoak$' -v .
       - name: Install the public module in a fresh consumer
         shell: bash
         run: |
@@ -199,5 +205,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: wire-toolchain-and-module-list
-          path: ${{ runner.temp }}/wire-toolchain.txt
+          path: |
+            ${{ runner.temp }}/wire-toolchain.txt
+            ${{ runner.temp }}/wire-pressure-ci.json
           if-no-files-found: error
