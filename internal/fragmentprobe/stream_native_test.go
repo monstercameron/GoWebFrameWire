@@ -24,9 +24,9 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/h"
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/fragment"
 	"github.com/monstercameron/GoWebFrameWire/htmlex"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 func TestHTMLeXStreamThroughWireProxy(t *testing.T) {
@@ -108,6 +108,7 @@ func TestHTMLeXStreamThroughWireProxy(t *testing.T) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		w.Header().Set("Vary", "Cookie")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Emit", "profile:loaded")
 		if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 			w.Header().Set("Content-Encoding", "gzip")
 			zw := gzip.NewWriter(w)
@@ -322,6 +323,7 @@ func TestHTMLeXStreamThroughWireProxy(t *testing.T) {
 <form method="post" action="/posts" post="/posts" request-marker validation="422">
 <label>Post <input name="body"></label><button name="intent" value="publish">Publish</button>
 </form><div id="errors" role="alert"></div><ul id="posts"></ul>
+<button id="private-action" GET="/private" target="#private(innerHTML)">Private</button><div id="private"></div>
 <button id="stream" GET="/stream" target="#feed(append)">stream</button><div id="feed"></div>
 <button id="run-chunks" GET="/chunks" target="#chunks(append)">chunks</button><div id="chunks"></div>
 <form method="get" action="/legacy-search" get="/alias?keep=yes" data-htmlex-target="#alias-output(append)"><label>Query <input name="q" value="two words"></label><button id="alias-action" type="submit">Search</button></form><div id="alias-output"></div>

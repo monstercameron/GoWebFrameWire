@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/identity"
 	"github.com/monstercameron/GoWebFrameWire/render"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 func liveMonitor(t *testing.T, setup func(*Config)) *Monitor {

@@ -16,14 +16,30 @@ Follow the [v1 delivery plan](https://github.com/monstercameron/GoWebFrameWire/i
 Use Go 1.28rc1 or a compatible newer toolchain. Inside a Go module, run
 
 ```sh
-go get github.com/monstercameron/GoWebFrameWire
+go get github.com/monstercameron/GoWebFrameWire/wire
 ```
 
-Import `wire "github.com/monstercameron/GoWebFrameWire"`. The first published prerelease, `v0.1.0-draft.3`, includes [`wire.Chain`](chain.go) and a [runnable middleware example](chain_test.go). Pin it by appending `@v0.1.0-draft.3` to the install command.
+Import `"github.com/monstercameron/GoWebFrameWire/wire"`; the package name is `wire`. The repository root holds only the module definition and documentation, and every package lives in its own directory. Pin the current release with `@v0.2.0`:
 
-Use `@main` for the latest merged development APIs. The native server wraps `http.Handler` and supports graceful drain, protected routes, scoped identities, Werks session cookies and dependency probes. See the [server example](example_native_test.go) and [tested upstream contracts](docs/upstream-fixtures.md). These APIs can change before v1.
+```sh
+go get github.com/monstercameron/GoWebFrameWire/wire@v0.2.0
+```
+
+The optional modules are tagged separately. Add only the ones you use:
+
+```sh
+go get github.com/monstercameron/GoWebFrameWire/providers/sql@v0.2.0      # SQLite, PostgreSQL and MySQL providers
+go get github.com/monstercameron/GoWebFrameWire/mcp@v0.2.0                # MCP resource adapter
+go get github.com/monstercameron/GoWebFrameWire/socket@v0.2.0             # application WebSockets
+go get github.com/monstercameron/GoWebFrameWire/providers/s3@v0.2.0       # S3 object signer
+go get github.com/monstercameron/GoWebFrameWire/providers/sql/mcpfeed@v0.2.0
+```
+
+Use `@main` for the latest merged development APIs. The native server wraps `http.Handler` and supports graceful drain, protected routes, scoped identities, Werks session cookies and dependency probes. See the [server example](wire/example_native_test.go) and [tested upstream contracts](docs/upstream-fixtures.md). These APIs can change before v1.
 
 The [fw adapter](docs/fw-adapter.md) validates application settings, reads protected HTTPS status and plans or applies reviewed SQL migrations. It builds separately so the Werks CLI and Wire root stay independent of the database drivers. Werks v1.15.0 integrates it through `fw check --wire`, `fw serve`, `fw status` and `fw migrate plan|apply` ([Werks PR #123](https://github.com/monstercameron/GoWebFrameWerks/pull/123)).
+
+The adapter also runs a configured host gateway with `fw serve --wire gateway.json --app /absolute/path/to/fw-wire`. The gateway has its own listener, fixed per-host origins, independent concurrency limits and optional private management probes. See the [gateway manifest and trust boundary](docs/fw-adapter.md#gateway-mode).
 
 The optional [MCP adapter](mcp/README.md) exposes selected Werks queries and actions through stateless Streamable HTTP. Actions require an independent human review page and application callbacks that check durable approval and commit the write safely.
 
@@ -41,15 +57,17 @@ Construct a [delivery guard](delivery/delivery.go) with your authoritative crede
 
 Pass [`tunnel.Config`](tunnel/tunnel_native.go) to `wire.WithTunnel` alongside `wire.WithAuthenticator`. Mount `s.Wrap` behind a host allowlist. Wire reserves `/_fw/grpc-ws`, requires a same-origin WebSocket offer, checks each registered method, and calls your delegator for a fresh service credential. Only allow application metadata the service can safely accept. Include `traceparent` to propagate a separate trace per call. Verify the delegation, tenant and resource at the upstream service. Call `s.Shutdown` with a drain deadline.
 
-The [routed bridge](tunnel/lifecycle_native_test.go) supports HTTP/1.1 Upgrade with TLS HTTP/2 upstream. The [two-hop HTTP/2 browser test](interop/ingress/) uses a separate unary fixture; it does not exercise the production bridge. Werks' Extended CONNECT server support is under review in [PR #148](https://github.com/monstercameron/GoWebFrameWerks/pull/148); it requires the host HTTP/2 server to enable `EnableConnectProtocol`. The bridge still does not replace application service checks for object ownership or shared quota. [The reference service test](tunnel/reference_service_native_test.go) sends direct HTTP/2 gRPC and tunneled calls to the same service policy and quota state, but cannot establish that a particular application uses those checks. [Shared queue configuration and live delivery checks](https://github.com/monstercameron/GoWebFrameWerks/issues/120) remain separate deployment work.
+The bridge binds each socket to the verified principal's `GrantID` and `Revision`. After the session store commits logout or rotation, call `bridge.RevokeSession(grantID, revision)` to close every socket using that credential revision. Keep the authenticator backed by the same authoritative revocation state so a later handshake with the old grant is rejected. This also stops delivery on active sockets; a resource denial still ends only its OPEN. Per-OPEN admission and completion logs include the outer request ID, an opaque connection ID, the fixed method name and outcome/status. They exclude credentials, caller metadata and payloads. Set `tunnel.Config.Logger` to select the application logger.
+
+The [routed bridge](tunnel/lifecycle_native_test.go) supports HTTP/1.1 Upgrade with TLS HTTP/2 upstream. Configure message, concurrency, stream and socket limits through `tunnel.Config`; share `grpcws.NewQueueBudget` among bridges in one application when they need an app-wide byte cap. Werks v1.16.0 provides the per-OPEN admission and completion hooks used for session checks and redacted log correlation. Werks' real TLS/HTTP/2 Extended CONNECT server and proxy tests are in [PR #148](https://github.com/monstercameron/GoWebFrameWerks/pull/148); that handshake support is not part of the released v1.16.0 dependency. Go 1.28rc1 disables Extended CONNECT by default, so its test peer sets `GODEBUG=http2xconnect=1`. The bridge still does not replace application service checks for object ownership or shared quota. [The reference service test](tunnel/reference_service_native_test.go) sends direct HTTP/2 gRPC and tunneled calls to the same service policy and quota state, but cannot establish that a particular application uses those checks. Live delivery checks remain separate deployment work.
 
 ## Ordinary application WebSockets
 
-Use [`socket.Handler`](socket/socket.go) on a dedicated application path. Set `PrincipalExpiry` to read the verified principal from request context (for Wire, use `identity.From`). The handler requires a same-origin `Origin`, a configured application subprotocol, a message-size limit and a concurrent-connection limit. Its callback owns application framing; it does not use `grpc-ws.v1` or share the reserved `/_fw/grpc-ws` route. The current implementation and browser-client dependency support HTTP/1.1 Upgrade. RFC 8441 Extended CONNECT remains unimplemented and must be supplied by an ingress that explicitly supports it; this handler does not claim that coverage.
+Use [`socket.Handler`](socket/socket.go) on a dedicated application path. Set `PrincipalExpiry` to read the verified principal from request context (for Wire, use `identity.From`). The handler requires a same-origin `Origin`, a configured application subprotocol, a message-size limit and a concurrent-connection limit. Its callback owns application framing; it does not use `grpc-ws.v1` or share the reserved `/_fw/grpc-ws` route. The optional module supports HTTP/1.1 Upgrade and RFC 8441 Extended CONNECT when the hosting `http.Server` enables `HTTP2Config.EnableConnectProtocol`. Configure that setting independently on every HTTP/2 hop. See the [socket profile guide](socket/README.md).
 
 ## Host routing on main
 
-Use [`gateway.New`](docs/api.md#host-routing) on a separate listener to host multiple apps. Each host gets its own fixed origin, readiness callback and optional Werks concurrency limiter. Call `g.Shutdown(ctx)` to drain traffic, including HTTP/1.1 upgrades. HTTP/2 Extended CONNECT remains unsupported on this hop.
+Use [`gateway.New`](docs/api.md#host-routing) on a separate listener to host multiple apps. Each host gets its own fixed origin, readiness callback and optional Werks concurrency limiter. Call `g.Shutdown(ctx)` to drain traffic, including HTTP/1.1 upgrades and CONNECT tunnels. CONNECT dials only the configured upstream and forwards its authority as opaque application data. HTTP/2 Extended CONNECT remains unsupported on this hop.
 
 ## Outbound calls and compression on main
 
@@ -75,7 +93,7 @@ Pass `wire.WithRPCMetrics(rpc.NewMetricsRegistry())` to `wire.New` and keep the 
 
 Use `trace.Wrap(s.Wrap(handler), false)` to propagate a W3C version-00 trace with local sampling disabled. The outer wrapper replaces inbound trace headers and removes baggage and vendor state. Read `rpc.TraceFromContext(ctx)` in handlers. Each RPC invocation gets its own span ID. Use `trace.InjectHTTP(ctx, req.Header)` and attach the returned context to an outbound request. The caller owns exporting spans and metrics.
 
-For mandatory auditing, call `audit.Before(ctx, op, sink, effect)` **after** checking resource access. It records an attempt and blocks the effect on sink failure, cancellation or credential expiry. Use the same application transaction for both writes when they must commit together. The [protected action test](telemetry_native_test.go) shows the separate audit sink and diagnostic logger.
+For mandatory auditing, call `audit.Before(ctx, op, sink, effect)` **after** checking resource access. It records an attempt and blocks the effect on sink failure, cancellation or credential expiry. Use the same application transaction for both writes when they must commit together. The [protected action test](wire/telemetry_native_test.go) shows the separate audit sink and diagnostic logger.
 
 ## Rendering on main
 
@@ -85,7 +103,7 @@ For private pages, use [`render.WithPrivateScope`](render/scope_native.go) with 
 
 ## Signed uploads on main
 
-Use [`object.New`](docs/api.md#file-storage) with an application-supplied signer, a [PostgreSQL repository](providers/sql/README.md#postgresql-upload-metadata) or equivalent, and a resource authorizer. Start a create-only PUT, verify the stored size, media type and version with `Complete`, and issue downloads for that version only. Run `Cleanup` from a bounded worker. The [HTTPS fixture](object/http_test.go) demonstrates the provider contract. A production object-store signer is still required.
+Use [`object.New`](docs/api.md#file-storage) with the [S3 provider](providers/s3/README.md), a [PostgreSQL repository](providers/sql/README.md#postgresql-upload-metadata) or equivalent, and a resource authorizer. Start a create-only PUT, verify the stored size, media type and version with `Complete`, and issue downloads for that version only. Run `Cleanup` from a bounded worker. The [HTTPS fixture](object/http_test.go) demonstrates the provider contract; the S3 module has a real MinIO integration test.
 
 ## SQL pagination on main
 
@@ -121,7 +139,7 @@ opts := append([]app.HandlerOption{app.WithHealthChecks("/healthz", "/readyz")},
 handler := w.Wrap(a.Handler(opts...))
 ```
 
-Serve `handler` through your HTTP server. Call `w.BeginDrain` before HTTP shutdown and `w.Shutdown` under the same fresh deadline to flush diagnostics. Use `w.Binding()` for local `rpc.Invoke`. The [integration test](integration_native_test.go) shows how to charge once when a protected route invokes the same query. The typed service still [checks each resource](ideas.md#one-policy-across-transports). Register SSE streams with `wire.WithStream` and uploads with `wire.WithUpload`. Keep the canonical `/_fw/rpc/` path inside `w.Wrap` for admission before reading the body or opening a stream. For progressive forms, use `wire.WithForm` and mount `w.FormHandler(proc.Name)` at `proc.Endpoint` inside the same wrapper. The [form tests](form_native_test.go) exercise both form and JSON dispatch.
+Serve `handler` through your HTTP server. Call `w.BeginDrain` before HTTP shutdown and `w.Shutdown` under the same fresh deadline to flush diagnostics. Use `w.Binding()` for local `rpc.Invoke`. The [integration test](wire/integration_native_test.go) shows how to charge once when a protected route invokes the same query. The typed service still [checks each resource](ideas.md#one-policy-across-transports). Register SSE streams with `wire.WithStream` and uploads with `wire.WithUpload`. Keep the canonical `/_fw/rpc/` path inside `w.Wrap` for admission before reading the body or opening a stream. For progressive forms, use `wire.WithForm` and mount `w.FormHandler(proc.Name)` at `proc.Endpoint` inside the same wrapper. The [form tests](wire/form_native_test.go) exercise both form and JSON dispatch.
 
 Wire targets Go 1.28, currently in preview. **Use the Go standard library directly wherever possible.** Reuse Werks' existing contracts, add small helpers for gaps and keep provider-specific code behind narrow interfaces. The goal is to minimize the API Wire has to support.
 

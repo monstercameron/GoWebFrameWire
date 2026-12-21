@@ -7,17 +7,23 @@ package tunnel
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/rpc/grpcws"
 	"github.com/monstercameron/GoWebFrameWire/identity"
+	"github.com/monstercameron/GoWebFrameWire/internal/access"
 	"github.com/monstercameron/GoWebFrameWire/trace"
 )
 
@@ -29,16 +35,27 @@ type Authorizer func(context.Context, identity.Principal, string, grpcws.Metadat
 // service audience. Its expiration must not exceed the supplied deadline.
 type Delegator func(context.Context, identity.Principal, string, time.Time) (string, error)
 
-// Config maps full method names to HTTPS origins. MetadataKeys allows
-// application metadata through to the service. Leave it empty by default.
-// The reserved fw-build field always passes for build-aware peers.
-// Callbacks must be concurrent-safe and respect cancellation.
+// Config maps full method names to HTTPS origins and configures tunnel limits.
+// MetadataKeys allows application metadata through to the service. Leave it
+// empty by default. The reserved fw-build field always passes for build-aware
+// peers. Zero limit fields use the Werks defaults. QueueBudget is owned by the
+// application and may be shared by bridges belonging to that application;
+// create separate budgets to isolate applications. Callbacks must be
+// concurrent-safe and respect cancellation. Verified principals must have a
+// stable GrantID and Revision for session revocation. Logger receives redacted
+// per-OPEN outcomes; nil uses slog.Default.
 type Config struct {
-	Routes       map[string]string
-	MetadataKeys []string
-	TLSConfig    *tls.Config
-	Authorize    Authorizer
-	Delegate     Delegator
+	Routes               map[string]string
+	MetadataKeys         []string
+	TLSConfig            *tls.Config
+	MaxMessageBytes      int
+	MaxConcurrentStreams int
+	MaxStreamQueueBytes  int
+	MaxSocketQueueBytes  int
+	QueueBudget          *grpcws.QueueBudget
+	Authorize            Authorizer
+	Delegate             Delegator
+	Logger               *slog.Logger
 }
 
 // Bridge owns one routed Werks proxy and its pooled HTTP/2 transport.
@@ -47,7 +64,22 @@ type Bridge struct {
 	stopped   atomic.Bool
 	proxy     *grpcws.UpstreamProxy
 	transport *http.Transport
+	logger    *slog.Logger
+	mu        sync.Mutex
+	sockets   map[grantKey]map[*trackedConn]struct{}
+	cancels   map[grantKey]map[*cancelRegistration]struct{}
+	revoked   map[grantKey]struct{}
+	inflight  map[grantKey]int
 }
+
+type grantKey struct {
+	id       string
+	revision uint64
+}
+
+type cancelRegistration struct{ cancel context.CancelFunc }
+
+type connectionKey struct{}
 
 // New validates and snapshots the route table. No fallback target is used.
 func New(cfg Config) (*Bridge, error) {
@@ -90,16 +122,48 @@ func New(cfg Config) (*Bridge, error) {
 		Transport:     delegationTransport{base: base, delegate: cfg.Delegate},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("tunnel: redirects are disabled") },
 	}
-	bridge := &Bridge{transport: base}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	bridge := &Bridge{
+		transport: base, logger: logger, sockets: make(map[grantKey]map[*trackedConn]struct{}),
+		cancels: make(map[grantKey]map[*cancelRegistration]struct{}), revoked: make(map[grantKey]struct{}),
+		inflight: make(map[grantKey]int),
+	}
+	serverOptions := []grpcws.ServerOption{
+		grpcws.WithServerMaxMessageBytes(cfg.MaxMessageBytes),
+		grpcws.WithMaxConcurrentStreams(cfg.MaxConcurrentStreams),
+		grpcws.WithMaxStreamQueueBytes(cfg.MaxStreamQueueBytes),
+		grpcws.WithMaxSocketQueueBytes(cfg.MaxSocketQueueBytes),
+		grpcws.WithQueueBudget(cfg.QueueBudget),
+	}
 	proxy := grpcws.NewRoutedUpstreamProxy("", client,
 		grpcws.WithProxyRoutes(routes, true),
-		grpcws.WithProxyAdmission(bridge.admit(cfg.Authorize, allowed), nil))
+		grpcws.WithProxyAdmission(bridge.admit(cfg.Authorize, allowed), bridge.complete),
+		grpcws.WithProxyServerOptions(append(serverOptions,
+			grpcws.WithDeliveryCheck(bridge.deliveryCheck, time.Second))...))
 	routed, ok := proxy.(*grpcws.UpstreamProxy)
 	if !ok {
 		return nil, errors.New("tunnel: routed proxy does not support drain")
 	}
 	bridge.proxy = routed
 	return bridge, nil
+}
+
+func (b *Bridge) deliveryCheck(ctx context.Context, _ *grpcws.StreamInfo) error {
+	p, ok := identity.From(ctx)
+	if !ok {
+		return grpcws.NewStatus(grpcws.Unauthenticated, "verified identity required")
+	}
+	key := grantKey{id: p.GrantID, revision: p.Revision}
+	b.mu.Lock()
+	_, revoked := b.revoked[key]
+	b.mu.Unlock()
+	if revoked {
+		return grpcws.NewStatus(grpcws.PermissionDenied, "session revoked")
+	}
+	return nil
 }
 
 func (b *Bridge) admit(authorize Authorizer, allowed map[string]bool) grpcws.ProxyAdmission {
@@ -110,11 +174,15 @@ func (b *Bridge) admit(authorize Authorizer, allowed map[string]bool) grpcws.Pro
 				result = grpcws.NewStatus(grpcws.Unavailable, "authorization unavailable")
 			}
 		}()
+		connectionID, _ := ctx.Value(connectionKey{}).(string)
+		requestID := app.RequestIDFromContext(ctx)
 		if b.stopped.Load() {
+			b.logger.LogAttrs(ctx, slog.LevelInfo, "tunnel call rejected", slog.String("request_id", safeRequestID(requestID)), slog.String("connection_id", connectionID), slog.String("method", call.FullMethod), slog.String("outcome", "draining"))
 			return grpcws.NewStatus(grpcws.Unavailable, "server draining")
 		}
 		p, ok := identity.From(ctx)
 		if !ok {
+			b.logger.LogAttrs(ctx, slog.LevelInfo, "tunnel call rejected", slog.String("request_id", safeRequestID(requestID)), slog.String("connection_id", connectionID), slog.String("method", call.FullMethod), slog.String("outcome", "unauthenticated"))
 			return grpcws.NewStatus(grpcws.Unauthenticated, "verified identity required")
 		}
 		// Werks hands admission a copy and sends the original metadata. Reject
@@ -131,8 +199,10 @@ func (b *Bridge) admit(authorize Authorizer, allowed map[string]bool) grpcws.Pro
 		}
 		err := authorize(ctx, p, call.FullMethod, call.Metadata).Err()
 		if err == nil {
+			b.logger.LogAttrs(ctx, slog.LevelInfo, "tunnel call admitted", slog.String("request_id", safeRequestID(requestID)), slog.String("connection_id", connectionID), slog.String("method", call.FullMethod), slog.String("outcome", "admitted"))
 			return nil
 		}
+		b.logger.LogAttrs(ctx, slog.LevelInfo, "tunnel call rejected", slog.String("request_id", safeRequestID(requestID)), slog.String("connection_id", connectionID), slog.String("method", call.FullMethod), slog.String("outcome", "denied"))
 		var status interface{ HTTPStatus() int }
 		if errors.As(err, &status) {
 			switch status.HTTPStatus() {
@@ -144,6 +214,22 @@ func (b *Bridge) admit(authorize Authorizer, allowed map[string]bool) grpcws.Pro
 		}
 		return grpcws.NewStatus(grpcws.Unavailable, "authorization unavailable")
 	}
+}
+
+func (b *Bridge) complete(ctx context.Context, call grpcws.ProxyCall, result grpcws.ProxyResult) {
+	connectionID, _ := ctx.Value(connectionKey{}).(string)
+	b.logger.LogAttrs(ctx, slog.LevelInfo, "tunnel call complete",
+		slog.String("request_id", safeRequestID(app.RequestIDFromContext(ctx))),
+		slog.String("connection_id", connectionID),
+		slog.String("method", call.FullMethod),
+		slog.Int("status", int(result.Code)))
+}
+
+func safeRequestID(id string) string {
+	if !access.SafeRequestID(id) {
+		return ""
+	}
+	return id
 }
 
 // ServeHTTP requires a live verified principal and an explicit protocol offer.
@@ -158,6 +244,22 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "authentication required", 401)
 		return
 	}
+	if p.GrantID == "" {
+		http.Error(w, "authentication required", http.StatusUnauthorized)
+		return
+	}
+	key := grantKey{id: p.GrantID, revision: p.Revision}
+	b.mu.Lock()
+	_, revoked := b.revoked[key]
+	if !revoked {
+		b.inflight[key]++
+	}
+	b.mu.Unlock()
+	if revoked {
+		http.Error(w, "authentication required", http.StatusUnauthorized)
+		return
+	}
+	defer b.release(key)
 	raw := r.Header.Get("Origin")
 	origin, err := url.Parse(raw)
 	if len(r.Header.Values("Origin")) != 1 || strings.TrimSpace(raw) == "" || err != nil || origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.ForceQuery || strings.Contains(raw, "#") {
@@ -168,9 +270,129 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "subprotocol required", 400)
 		return
 	}
-	ctx, cancel := context.WithDeadline(r.Context(), p.ExpiresAt)
+	ctx, deadlineCancel := context.WithDeadline(r.Context(), p.ExpiresAt)
+	defer deadlineCancel()
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	b.proxy.ServeHTTP(expiringWriter{w, p.ExpiresAt}, r.WithContext(ctx))
+	registration := &cancelRegistration{cancel: cancel}
+	b.mu.Lock()
+	if _, revoked := b.revoked[key]; revoked {
+		b.mu.Unlock()
+		http.Error(w, "authentication required", http.StatusUnauthorized)
+		return
+	}
+	if b.cancels[key] == nil {
+		b.cancels[key] = make(map[*cancelRegistration]struct{})
+	}
+	b.cancels[key][registration] = struct{}{}
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		delete(b.cancels[key], registration)
+		if len(b.cancels[key]) == 0 {
+			delete(b.cancels, key)
+		}
+		b.mu.Unlock()
+	}()
+	connectionID, err := opaqueID()
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusInternalServerError)
+		return
+	}
+	ctx = context.WithValue(ctx, connectionKey{}, connectionID)
+	w = expiringWriter{ResponseWriter: trackingWriter{ResponseWriter: w, bridge: b, key: key}, expires: p.ExpiresAt}
+	b.proxy.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// RevokeSession closes every active tunnel for one grant revision. Call it
+// after the authoritative session store commits logout or credential rotation.
+// New revisions use distinct sockets and remain connected.
+func (b *Bridge) RevokeSession(grantID string, revision uint64) {
+	if b == nil || grantID == "" {
+		return
+	}
+	key := grantKey{id: grantID, revision: revision}
+	b.mu.Lock()
+	b.revoked[key] = struct{}{}
+	sockets := b.sockets[key]
+	cancels := b.cancels[key]
+	delete(b.sockets, key)
+	if b.inflight[key] == 0 {
+		delete(b.revoked, key)
+	}
+	b.mu.Unlock()
+	for registration := range cancels {
+		registration.cancel()
+	}
+	for conn := range sockets {
+		_ = conn.Close()
+	}
+}
+
+func (b *Bridge) release(key grantKey) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.inflight[key]--
+	if b.inflight[key] == 0 {
+		delete(b.inflight, key)
+		delete(b.revoked, key)
+	}
+}
+
+func opaqueID() (string, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw[:]), nil
+}
+
+type trackingWriter struct {
+	http.ResponseWriter
+	bridge *Bridge
+	key    grantKey
+}
+
+func (w trackingWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w trackingWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := http.NewResponseController(w.ResponseWriter).Hijack()
+	if err != nil {
+		return nil, nil, err
+	}
+	tracked := &trackedConn{Conn: conn, bridge: w.bridge, key: w.key}
+	w.bridge.mu.Lock()
+	if _, revoked := w.bridge.revoked[w.key]; revoked {
+		w.bridge.mu.Unlock()
+		_ = tracked.Close()
+		return nil, nil, net.ErrClosed
+	}
+	if w.bridge.sockets[w.key] == nil {
+		w.bridge.sockets[w.key] = make(map[*trackedConn]struct{})
+	}
+	w.bridge.sockets[w.key][tracked] = struct{}{}
+	w.bridge.mu.Unlock()
+	return tracked, rw, nil
+}
+
+type trackedConn struct {
+	net.Conn
+	bridge *Bridge
+	key    grantKey
+	once   sync.Once
+}
+
+func (c *trackedConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(func() {
+		c.bridge.mu.Lock()
+		delete(c.bridge.sockets[c.key], c)
+		if len(c.bridge.sockets[c.key]) == 0 {
+			delete(c.bridge.sockets, c.key)
+		}
+		c.bridge.mu.Unlock()
+	})
+	return err
 }
 
 // An idle hijacked connection can outlive its request context. Bound its
@@ -180,12 +402,14 @@ type expiringWriter struct {
 	expires time.Time
 }
 
+func (w expiringWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 func (w expiringWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	conn, rw, err := http.NewResponseController(w.ResponseWriter).Hijack()
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := conn.SetReadDeadline(w.expires); err != nil {
+	if err := conn.SetDeadline(w.expires); err != nil {
 		return nil, nil, errors.Join(err, conn.Close())
 	}
 	return conn, rw, nil

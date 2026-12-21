@@ -8,8 +8,8 @@ import (
 	"path"
 
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/identity"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -72,7 +72,7 @@ func WithActionTool[Args, In, Out, Result any](
 		}
 		reg := c.wire.Binding()
 		install := func(server *sdk.Server) error {
-			sdk.AddTool(server, &sdk.Tool{Name: name}, func(ctx context.Context, req *sdk.CallToolRequest, args Args) (*sdk.CallToolResult, Result, error) {
+			sdk.AddTool(server, &sdk.Tool{Name: name, Description: "Requests approval to call the " + name + " action."}, func(ctx context.Context, req *sdk.CallToolRequest, args Args) (*sdk.CallToolResult, Result, error) {
 				var zero Result
 				if err := ctx.Err(); err != nil {
 					return nil, zero, err

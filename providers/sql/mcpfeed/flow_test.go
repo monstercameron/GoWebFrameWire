@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/identity"
 	"github.com/monstercameron/GoWebFrameWire/mcp"
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/examples/feedcommit"
@@ -30,6 +29,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/pgjob"
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/pgreplay"
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/postgres"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )

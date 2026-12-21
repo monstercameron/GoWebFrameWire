@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.2.0
+
+Breaking: the `wire` package moved out of the repository root.
+
+- Import `github.com/monstercameron/GoWebFrameWire/wire` instead of `github.com/monstercameron/GoWebFrameWire`. The package name and every identifier are unchanged, so only the import path changes. The repository root now holds only `go.mod`, documentation and `VERSION`.
+- The `mcp`, `providers/sql`, `providers/sql/mcpfeed` and `providers/s3` modules and the console example import the new path and pin one Wire commit.
+- Add `fw serve` gateway mode, a single-process rehearsal of two isolated Werks apps, and a PostgreSQL crash-and-recovery test with two readers.
+
+To migrate, replace the import path, then run `go get github.com/monstercameron/GoWebFrameWire/wire@v0.2.0` and `go mod tidy`.
+
+## 0.1.0
+
+First tagged release for building applications. The APIs can still change before v1.
+
+- Require GoWebFrameWerks v1.16.0 and Go 1.28rc1 or newer.
+- Tag the root module as `v0.1.0` and the optional modules `mcp`, `providers/sql`, `providers/sql/mcpfeed`, `providers/s3` and `socket` as `<path>/v0.1.0`, so each can be fetched with `go get`.
+- Include everything since draft.42: application WebSockets over HTTP/2 Extended CONNECT, session revocation and per-OPEN trace logging in the tunnel, a local pressure soak with fuzz targets and a defensive review, and local budget and revocation evidence.
+
+## 0.1.0-draft.42
+
+- Require GoWebFrameWerks v1.16.0. Carry per-socket and per-app byte budgets into the routed gRPC-WebSocket proxy so a stalled call is rejected while fast calls on the same connection keep moving, and record compressed browser message sizes in `PROTOCOLS.md`.
+- Add an ordinary application WebSocket profile, CONNECT tunnels in the gateway and a separate `providers/s3` module with a request signer tested against MinIO.
+- Record module ownership and Werks floors, pin nested modules to one Wire tuple, and check that tuple in CI. Fix the compatibility workflow so it runs against exact Werks and Widgets refs on the Wire toolchain.
+- Prove typed and legacy tunnel contracts with compile-negative and previous-client tests, recheck native and tunnel calls in the reference service, complete MCP conformance and shared session lifecycle checks, and verify that fragment responses keep events isolated.
+
 ## 0.1.0-draft.41
 
 - Require GoWebFrameWerks v1.15.1. Coordinate readiness withdrawal and HTTP drain, and certify the htmx and HTMLeX profiles through a real proxy, including compressed responses and per-user isolation.

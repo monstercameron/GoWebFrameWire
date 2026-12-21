@@ -148,16 +148,23 @@ try {
     await profile.addCookies([{ name: 'user', value: user, url: baseURL }]);
     const privatePage = await profile.newPage();
     await privatePage.goto(baseURL, { waitUntil: 'domcontentloaded' });
-    const privateResponse = await privatePage.evaluate(async () => {
-      const response = await fetch('/private');
-      return { status: response.status, cache: response.headers.get('cache-control'), vary: response.headers.get('vary'), encoding: response.headers.get('content-encoding'), body: await response.text() };
+    await privatePage.evaluate(async () => {
+      const { registerSignalListener } = await import('/assets/signals.js');
+      window.profileEvents = 0;
+      registerSignalListener('profile:loaded', () => window.profileEvents++);
     });
-    if (privateResponse.status !== 200 || !/private, no-store/i.test(privateResponse.cache) || !/cookie/i.test(privateResponse.vary)) {
+    const privateResponsePromise = privatePage.waitForResponse(res => res.url() === baseURL + '/private');
+    await privatePage.locator('#private-action').click();
+    const privateResponse = await privateResponsePromise;
+    if (privateResponse.status() !== 200 || !/private, no-store/i.test(privateResponse.headers()['cache-control']) || !/cookie/i.test(privateResponse.headers().vary)) {
       throw new Error(`unexpected private compressed response for ${user}: ${JSON.stringify(privateResponse)}`);
     }
-    if (!privateResponse.body.includes(`personalized ${user}`) || privateResponse.body.includes(`personalized ${other}`)) {
-      throw new Error(`cross-profile fragment leak for ${user}: ${privateResponse.body}`);
+    await privatePage.getByText(`personalized ${user}`, { exact: true }).waitFor();
+    const privateBody = await privatePage.locator('#private').innerText();
+    if (!privateBody.includes(`personalized ${user}`) || privateBody.includes(`personalized ${other}`)) {
+      throw new Error(`cross-profile fragment leak for ${user}: ${privateBody}`);
     }
+    if (await privatePage.evaluate(() => window.profileEvents) !== 1) throw new Error(`profile event did not fire exactly once for ${user}`);
     await profile.close();
   }
 

@@ -3,14 +3,18 @@
 // Package gateway routes HTTP requests for explicitly configured hosts to
 // fixed application origins. It does not inspect procedures or payloads.
 // ReverseProxy supports HTTP requests, response trailers, streaming, and
-// HTTP/1.1 protocol upgrades. Transparent HTTP/2 Extended CONNECT is not
-// supported by this package and must be verified at another ingress layer.
+// HTTP/1.1 protocol upgrades and fixed-target CONNECT tunnels. HTTP/2 Extended
+// CONNECT is rejected because net/http does not expose a bidirectional stream
+// to this handler.
 package gateway
 
 import (
+	"bufio"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -128,10 +132,125 @@ func New(opts ...Option) (*Gateway, error) {
 				http.Error(w, "upstream unavailable", http.StatusServiceUnavailable)
 				return
 			}
+			if r.Method == http.MethodConnect {
+				g.connect(w, r, target, host)
+				return
+			}
 			proxy.ServeHTTP(w, r)
 		}))
 	}
 	return g, nil
+}
+
+// connect forwards a CONNECT request over one fixed, configured upstream.
+// The caller-provided authority is application data and is never dialed.
+// Extended CONNECT over HTTP/2 is rejected because net/http does not expose
+// the necessary bidirectional stream to this handler.
+func (g *Gateway) connect(w http.ResponseWriter, r *http.Request, target *url.URL, host string) {
+	if r.ProtoMajor != 1 {
+		http.Error(w, "HTTP/2 CONNECT is not supported by the gateway", http.StatusNotImplemented)
+		return
+	}
+	if r.RequestURI == "" || strings.ContainsAny(r.RequestURI, "\r\n") {
+		http.Error(w, "invalid CONNECT authority", http.StatusBadRequest)
+		return
+	}
+	client, clientRW, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		http.Error(w, "CONNECT unavailable", http.StatusNotImplemented)
+		return
+	}
+	defer client.Close()
+
+	address := target.Host
+	if _, _, err := net.SplitHostPort(address); err != nil {
+		port := "80"
+		if target.Scheme == "https" {
+			port = "443"
+		}
+		address = net.JoinHostPort(strings.Trim(target.Host, "[]"), port)
+	}
+	upstream, err := (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext(r.Context(), "tcp", address)
+	if err != nil {
+		writeConnectError(clientRW.Writer, http.StatusBadGateway)
+		return
+	}
+	defer upstream.Close()
+	if target.Scheme == "https" {
+		secure := tls.Client(upstream, &tls.Config{ServerName: target.Hostname(), MinVersion: tls.VersionTLS12})
+		if err := secure.HandshakeContext(r.Context()); err != nil {
+			writeConnectError(clientRW.Writer, http.StatusBadGateway)
+			return
+		}
+		upstream = secure
+	}
+	upstreamWriter := bufio.NewWriter(upstream)
+	if _, err := fmt.Fprintf(upstreamWriter, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n", r.RequestURI, host); err != nil {
+		writeConnectError(clientRW.Writer, http.StatusBadGateway)
+		return
+	}
+	for key, values := range r.Header {
+		lower := strings.ToLower(key)
+		if isBoundaryHeader(lower) || lower == "connection" || lower == "proxy-connection" || lower == "transfer-encoding" || lower == "content-length" || strings.ContainsAny(key, "\r\n") {
+			continue
+		}
+		for _, value := range values {
+			if !strings.ContainsAny(value, "\r\n") {
+				_, _ = fmt.Fprintf(upstreamWriter, "%s: %s\r\n", key, value)
+			}
+		}
+	}
+	if _, err := io.WriteString(upstreamWriter, "Connection: keep-alive\r\n\r\n"); err != nil || upstreamWriter.Flush() != nil {
+		writeConnectError(clientRW.Writer, http.StatusBadGateway)
+		return
+	}
+	upstreamReader := bufio.NewReader(upstream)
+	response, err := http.ReadResponse(upstreamReader, r)
+	if err != nil || response.StatusCode < 200 || response.StatusCode >= 300 {
+		status := http.StatusBadGateway
+		if err == nil && response.StatusCode >= 300 {
+			status = response.StatusCode
+		}
+		writeConnectError(clientRW.Writer, status)
+		return
+	}
+	if _, err := io.WriteString(clientRW, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil || clientRW.Flush() != nil {
+		return
+	}
+	copyDone := make(chan struct{}, 2)
+	go func() {
+		_, _ = io.CopyBuffer(upstream, clientRW.Reader, make([]byte, 32*1024))
+		if tcp, ok := upstream.(*net.TCPConn); ok {
+			_ = tcp.CloseWrite()
+		}
+		copyDone <- struct{}{}
+	}()
+	go func() {
+		_, _ = io.CopyBuffer(client, upstreamReader, make([]byte, 32*1024))
+		if tcp, ok := client.(*net.TCPConn); ok {
+			_ = tcp.CloseWrite()
+		}
+		copyDone <- struct{}{}
+	}()
+	contextDone := make(chan struct{})
+	go func() {
+		select {
+		case <-r.Context().Done():
+			_ = client.Close()
+			_ = upstream.Close()
+		case <-contextDone:
+		}
+	}()
+	<-copyDone
+	_ = client.Close()
+	_ = upstream.Close()
+	<-copyDone
+	close(contextDone)
+}
+
+func writeConnectError(w *bufio.Writer, status int) {
+	_, _ = fmt.Fprintf(w, "HTTP/1.1 %d %s\r\nConnection: close\r\n\r\n", status, http.StatusText(status))
+	_ = w.Flush()
 }
 
 // WithUpstream adds a single exact public host and its fixed application
@@ -177,10 +296,6 @@ func (g *Gateway) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if g.draining.Load() {
 			http.Error(w, "gateway unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		if r.Method == http.MethodConnect {
-			http.Error(w, "CONNECT is not supported by the gateway", http.StatusNotImplemented)
 			return
 		}
 		peer, err := remoteIP(r.RemoteAddr)

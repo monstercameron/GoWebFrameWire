@@ -111,6 +111,87 @@ func TestGRPCWSSubscriptionIdleActiveAndRestartRecovery(t *testing.T) {
 	_ = resumed.Close()
 }
 
+func FuzzGRPCWSLifecycleSequence(f *testing.F) {
+	f.Add([]byte{})
+	f.Add([]byte{0, 0, 0, 1, 2, 3})
+	f.Add([]byte{1, 1, 3, 0, 2})
+	f.Fuzz(func(t *testing.T, ops []byte) {
+		if len(ops) > 32 {
+			t.Skip()
+		}
+		budget := grpcws.NewQueueBudget(128)
+		srv := grpcws.NewServer(
+			grpcws.WithMaxStreamQueueBytes(64),
+			grpcws.WithMaxSocketQueueBytes(128),
+			grpcws.WithQueueBudget(budget),
+		)
+		done := make(chan struct{})
+		grpcws.RegisterClientStream(srv, pressureFastMethod, grpcws.RawBytesCodec{}, grpcws.StringCodec{}, func(_ context.Context, reader *grpcws.ClientStreamReader[[]byte]) (string, error) {
+			defer close(done)
+			for {
+				if _, err := reader.Recv(); err != nil {
+					if errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) {
+						return "done", nil
+					}
+					return "", err
+				}
+			}
+		})
+		front := httptest.NewServer(srv)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		client, err := grpcws.Dial(ctx, "ws"+front.URL[len("http"):]+"/_fw/grpc-ws")
+		if err != nil {
+			cancel()
+			front.Close()
+			t.Fatal(err)
+		}
+		streamCtx, cancelStream := context.WithCancel(ctx)
+		stream, err := grpcws.OpenClientStream(streamCtx, client, pressureFastMethod, grpcws.RawBytesCodec{}, grpcws.StringCodec{})
+		if err != nil {
+			cancelStream()
+			cancel()
+			_ = client.Close()
+			front.Close()
+			t.Fatal(err)
+		}
+		payload := []byte("x")
+		for _, op := range ops {
+			switch op % 4 {
+			case 0:
+				_ = stream.Send(payload)
+			case 1:
+				_ = stream.Close()
+			case 2:
+				cancelStream()
+			case 3:
+				_ = client.Close()
+			}
+		}
+		cancelStream()
+		_ = stream.Close()
+		_ = client.Close()
+		for budget.QueuedBytes() != 0 {
+			select {
+			case <-ctx.Done():
+				cancel()
+				front.Close()
+				t.Fatalf("lifecycle sequence %x retained %d queue bytes", ops, budget.QueuedBytes())
+			default:
+				runtime.Gosched()
+			}
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			cancel()
+			front.Close()
+			t.Fatalf("lifecycle sequence %x left handler running", ops)
+		}
+		cancel()
+		front.Close()
+	})
+}
+
 // TestGRPCWSPressureUsesCreditsAndIsolatesStreams exercises real v1.14.2
 // tunnel dispatch and queue accounting with two calls on one WebSocket.
 func TestGRPCWSPressureUsesCreditsAndIsolatesStreams(t *testing.T) {
@@ -196,6 +277,7 @@ func TestGRPCWSPressureUsesCreditsAndIsolatesStreams(t *testing.T) {
 	if got := budget.PeakQueuedBytes(); got > appLimit {
 		t.Fatalf("got peak %d retained bytes, want <= app limit %d", got, appLimit)
 	}
+	t.Logf("pressure sample: app_budget_bytes=%d peak_queued_bytes=%d rejected_payloads=%d", budget.QueuedBytes(), budget.PeakQueuedBytes(), budget.Rejections())
 
 	// The slow call keeps one payload charged. The small application budget
 	// rejects a later payload and closing the call returns its retained credits.

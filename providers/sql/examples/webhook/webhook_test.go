@@ -18,6 +18,19 @@ import (
 	"github.com/monstercameron/GoWebFrameWire/providers/sql/sqlite"
 )
 
+func FuzzDecodeCallback(f *testing.F) {
+	f.Add([]byte("event-1\nintent-1\n1\npaid\nref-1"))
+	f.Add([]byte("event-1\nintent-1\n0\npaid\nref-1"))
+	f.Add([]byte{0xff, '\n'})
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		if len(raw) > 1<<20 {
+			t.Skip()
+		}
+		var event callback
+		_ = decodeCallback(raw, &event)
+	})
+}
+
 func TestLostResponseReconcilesByStableKey(t *testing.T) {
 	ctx := context.Background()
 	pool := openPool(t, filepath.Join(t.TempDir(), "payments.db"))

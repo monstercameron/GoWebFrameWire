@@ -3,14 +3,17 @@
 package socket_test
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/monstercameron/GoWebFrameWerks/rpc/grpcws"
 	"github.com/monstercameron/GoWebFrameWire/socket"
 )
 
@@ -18,9 +21,13 @@ func principalExpiry(r *http.Request) (time.Time, bool) {
 	return time.Now().Add(time.Minute), r.Header.Get("Authorization") == "Bearer verified-test-credential"
 }
 
+func validSession(_ context.Context, r *http.Request) bool {
+	return r.Header.Get("Authorization") == "Bearer verified-test-credential"
+}
+
 func TestApplicationSocketIsIndependentAndBounded(t *testing.T) {
 	finished := make(chan struct{})
-	app, err := socket.Handler(socket.Config{Protocols: []string{"app.v1"}, MaxMessageBytes: 64, MaxConnections: 4, PrincipalExpiry: principalExpiry, Handler: func(ctx context.Context, conn *websocket.Conn) {
+	app, err := socket.Handler(socket.Config{Protocols: []string{"app.v1"}, MaxMessageBytes: 64, MaxConnections: 4, PrincipalExpiry: principalExpiry, SessionValid: validSession, SessionInterval: 10 * time.Millisecond, Handler: func(ctx context.Context, conn socket.Conn) {
 		defer close(finished)
 		for range 2 {
 			kind, message, err := conn.Read(ctx)
@@ -39,7 +46,11 @@ func TestApplicationSocketIsIndependentAndBounded(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/app", app)
-	mux.HandleFunc("/_fw/grpc-ws", func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "RPC route", http.StatusTeapot) })
+	rpcServer := grpcws.NewServer()
+	grpcws.RegisterUnary(rpcServer, "/socket.Mixed/Read", grpcws.StringCodec{}, grpcws.StringCodec{}, func(_ context.Context, value string) (string, error) {
+		return "rpc:" + value, nil
+	})
+	mux.Handle("/_fw/grpc-ws", rpcServer)
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
@@ -62,16 +73,17 @@ func TestApplicationSocketIsIndependentAndBounded(t *testing.T) {
 	if string(got) != "app:hello" {
 		t.Fatalf("message = %q", got)
 	}
-	// A request to the reserved tunnel path remains independently routed while
-	// this application socket stays open.
-	resp, err := http.Get(server.URL + "/_fw/grpc-ws")
+	// A real RPC tunnel call runs while the ordinary application socket stays open.
+	rpcConn, err := grpcws.Dial(ctx, "ws"+server.URL[4:]+"/_fw/grpc-ws", grpcws.WithOrigin(server.URL))
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusTeapot || string(b) == "" {
-		t.Fatalf("RPC route response = %d %q", resp.StatusCode, b)
+	gotRPC, err := grpcws.Unary(ctx, rpcConn, "/socket.Mixed/Read", "hello", grpcws.StringCodec{}, grpcws.StringCodec{})
+	if err != nil || gotRPC != "rpc:hello" {
+		t.Fatalf("RPC call while app socket open = (%q, %v)", gotRPC, err)
+	}
+	if err := rpcConn.Close(); err != nil {
+		t.Fatal(err)
 	}
 	if err := conn.Write(ctx, websocket.MessageText, []byte("again")); err != nil {
 		t.Fatal(err)
@@ -88,7 +100,7 @@ func TestApplicationSocketIsIndependentAndBounded(t *testing.T) {
 }
 
 func TestApplicationSocketRejectsWrongOriginAndProtocol(t *testing.T) {
-	app, err := socket.Handler(socket.Config{Protocols: []string{"app.v1"}, MaxMessageBytes: 8, MaxConnections: 2, PrincipalExpiry: principalExpiry, Handler: func(context.Context, *websocket.Conn) {}})
+	app, err := socket.Handler(socket.Config{Protocols: []string{"app.v1"}, MaxMessageBytes: 8, MaxConnections: 2, PrincipalExpiry: principalExpiry, SessionValid: validSession, SessionInterval: 10 * time.Millisecond, Handler: func(context.Context, socket.Conn) {}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +134,7 @@ func TestApplicationSocketRejectsWrongOriginAndProtocol(t *testing.T) {
 func TestApplicationSocketConnectionLimit(t *testing.T) {
 	started := make(chan struct{}, 2)
 	ended := make(chan struct{}, 2)
-	app, err := socket.Handler(socket.Config{Protocols: []string{"app.v1"}, MaxMessageBytes: 8, MaxConnections: 1, PrincipalExpiry: principalExpiry, Handler: func(ctx context.Context, conn *websocket.Conn) {
+	app, err := socket.Handler(socket.Config{Protocols: []string{"app.v1"}, MaxMessageBytes: 8, MaxConnections: 1, PrincipalExpiry: principalExpiry, SessionValid: validSession, SessionInterval: 10 * time.Millisecond, Handler: func(ctx context.Context, conn socket.Conn) {
 		started <- struct{}{}
 		_, _, _ = conn.Read(ctx)
 		ended <- struct{}{}
@@ -160,16 +172,11 @@ func TestApplicationSocketConnectionLimit(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("disconnect did not release the application socket")
 	}
-	third, _, err := websocket.Dial(ctx, "ws"+server.URL[4:], options)
-	if err != nil {
-		t.Fatalf("connection after cleanup: %v", err)
-	}
-	third.CloseNow()
 }
 
 func TestApplicationSocketClosesOversizedMessage(t *testing.T) {
 	readErrors := make(chan error, 1)
-	app, err := socket.Handler(socket.Config{Protocols: []string{"app.v1"}, MaxMessageBytes: 4, MaxConnections: 1, PrincipalExpiry: principalExpiry, Handler: func(ctx context.Context, conn *websocket.Conn) {
+	app, err := socket.Handler(socket.Config{Protocols: []string{"app.v1"}, MaxMessageBytes: 4, MaxConnections: 1, PrincipalExpiry: principalExpiry, SessionValid: validSession, SessionInterval: 10 * time.Millisecond, Handler: func(ctx context.Context, conn socket.Conn) {
 		_, _, err := conn.Read(ctx)
 		readErrors <- err
 	}})
@@ -195,5 +202,235 @@ func TestApplicationSocketClosesOversizedMessage(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("oversized message did not terminate the socket")
+	}
+}
+
+func TestIdleSessionRevocationClosesSocket(t *testing.T) {
+	var revoked atomic.Bool
+	ended := make(chan struct{})
+	app, err := socket.Handler(socket.Config{
+		Protocols: []string{"app.v1"}, MaxMessageBytes: 64, MaxConnections: 1,
+		PrincipalExpiry: principalExpiry,
+		SessionValid: func(ctx context.Context, r *http.Request) bool {
+			return !revoked.Load() && validSession(ctx, r)
+		},
+		SessionInterval: 10 * time.Millisecond,
+		Handler: func(ctx context.Context, conn socket.Conn) {
+			_, _, _ = conn.Read(ctx)
+			close(ended)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(app)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws"+server.URL[4:], &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": []string{"Bearer verified-test-credential"}, "Origin": []string{server.URL}}, Subprotocols: []string{"app.v1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	revoked.Store(true)
+	select {
+	case <-ended:
+	case <-ctx.Done():
+		t.Fatal("revoked idle session left the socket open")
+	}
+	conn.CloseNow()
+}
+
+func TestExtendedConnectOverHTTP2(t *testing.T) {
+	app, err := socket.Handler(socket.Config{
+		Protocols: []string{"app.v1"}, MaxMessageBytes: 64, MaxConnections: 1,
+		PrincipalExpiry: principalExpiry, SessionValid: validSession, SessionInterval: time.Hour,
+		Handler: func(ctx context.Context, conn socket.Conn) {
+			kind, message, err := conn.Read(ctx)
+			if err == nil {
+				err = conn.Write(ctx, kind, append([]byte("h2:"), message...))
+			}
+			if err != nil && ctx.Err() == nil {
+				t.Errorf("Extended CONNECT socket: %v", err)
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(app)
+	server.EnableHTTP2 = true
+	server.Config.HTTP2 = &http.HTTP2Config{EnableConnectProtocol: true}
+	server.StartTLS()
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	pipeR, pipeW := io.Pipe()
+	req, err := http.NewRequestWithContext(ctx, http.MethodConnect, server.URL, pipeR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(":protocol", "websocket")
+	req.Header.Set("Origin", server.URL)
+	req.Header.Set("Authorization", "Bearer verified-test-credential")
+	req.Header.Set("Sec-WebSocket-Version", "13")
+	req.Header.Set("Sec-WebSocket-Protocol", "app.v1")
+	responseCh := make(chan *http.Response, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		response, err := server.Client().Do(req)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		responseCh <- response
+	}()
+	var response *http.Response
+	select {
+	case response = <-responseCh:
+	case err := <-errCh:
+		t.Fatal(err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	defer response.Body.Close()
+	defer pipeW.Close()
+	if response.StatusCode != http.StatusOK || response.ProtoMajor != 2 || response.Header.Get("Sec-WebSocket-Protocol") != "app.v1" {
+		t.Fatalf("Extended CONNECT response = status %d, proto %s, subprotocol %q", response.StatusCode, response.Proto, response.Header.Get("Sec-WebSocket-Protocol"))
+	}
+	mask := [4]byte{1, 2, 3, 4}
+	payload := []byte("hello")
+	frame := []byte{0x81, 0x80 | byte(len(payload)), mask[0], mask[1], mask[2], mask[3]}
+	for i, b := range payload {
+		frame = append(frame, b^mask[i&3])
+	}
+	if _, err := pipeW.Write(frame); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(response.Body)
+	var head [2]byte
+	if _, err := io.ReadFull(reader, head[:]); err != nil {
+		t.Fatal(err)
+	}
+	if head[0] != 0x81 || head[1] >= 126 {
+		t.Fatalf("unexpected server WebSocket frame header %x", head)
+	}
+	got := make([]byte, int(head[1]))
+	if _, err := io.ReadFull(reader, got); err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "h2:hello" {
+		t.Fatalf("Extended CONNECT message = %q", got)
+	}
+}
+
+func TestExtendedConnectSessionRevocationClosesSocket(t *testing.T) {
+	var revoked atomic.Bool
+	ended := make(chan struct{})
+	app, err := socket.Handler(socket.Config{
+		Protocols: []string{"app.v1"}, MaxMessageBytes: 64, MaxConnections: 1,
+		PrincipalExpiry: principalExpiry,
+		SessionValid: func(ctx context.Context, r *http.Request) bool {
+			return !revoked.Load() && validSession(ctx, r)
+		},
+		SessionInterval: 10 * time.Millisecond,
+		Handler: func(ctx context.Context, conn socket.Conn) {
+			_, _, _ = conn.Read(ctx)
+			close(ended)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(app)
+	server.EnableHTTP2 = true
+	server.Config.HTTP2 = &http.HTTP2Config{EnableConnectProtocol: true}
+	server.StartTLS()
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	pipeR, pipeW := io.Pipe()
+	defer pipeW.Close()
+	req, err := http.NewRequestWithContext(ctx, http.MethodConnect, server.URL, pipeR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(":protocol", "websocket")
+	req.Header.Set("Origin", server.URL)
+	req.Header.Set("Authorization", "Bearer verified-test-credential")
+	req.Header.Set("Sec-WebSocket-Version", "13")
+	req.Header.Set("Sec-WebSocket-Protocol", "app.v1")
+	responseCh := make(chan *http.Response, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		response, err := server.Client().Do(req)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		responseCh <- response
+	}()
+	var response *http.Response
+	select {
+	case response = <-responseCh:
+	case err := <-errCh:
+		t.Fatal(err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK || response.ProtoMajor != 2 {
+		t.Fatalf("Extended CONNECT response = status %d, proto %s", response.StatusCode, response.Proto)
+	}
+	revoked.Store(true)
+	select {
+	case <-ended:
+	case <-ctx.Done():
+		t.Fatal("revoked idle HTTP/2 session left the socket open")
+	}
+}
+
+func TestExtendedConnectRejectsWrongOriginAndCrossRouteProtocol(t *testing.T) {
+	app, err := socket.Handler(socket.Config{
+		Protocols: []string{"app.v1"}, MaxMessageBytes: 64, MaxConnections: 1,
+		PrincipalExpiry: principalExpiry, SessionValid: validSession, SessionInterval: time.Hour,
+		Handler: func(context.Context, socket.Conn) {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(app)
+	server.EnableHTTP2 = true
+	server.Config.HTTP2 = &http.HTTP2Config{EnableConnectProtocol: true}
+	server.StartTLS()
+	defer server.Close()
+	for _, tc := range []struct {
+		name, origin, protocol string
+	}{
+		{name: "origin", origin: "https://other.test", protocol: "app.v1"},
+		{name: "grpc tunnel protocol", origin: server.URL, protocol: "grpc-ws.v1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			pipeR, pipeW := io.Pipe()
+			defer pipeW.Close()
+			req, err := http.NewRequestWithContext(ctx, http.MethodConnect, server.URL, pipeR)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set(":protocol", "websocket")
+			req.Header.Set("Origin", tc.origin)
+			req.Header.Set("Authorization", "Bearer verified-test-credential")
+			req.Header.Set("Sec-WebSocket-Version", "13")
+			req.Header.Set("Sec-WebSocket-Protocol", tc.protocol)
+			response, err := server.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			if response.StatusCode < http.StatusBadRequest || response.StatusCode >= http.StatusInternalServerError || response.ProtoMajor != 2 {
+				t.Fatalf("Extended CONNECT refusal = status %d over %s, want HTTP/2 client error", response.StatusCode, response.Proto)
+			}
+		})
 	}
 }

@@ -5,6 +5,24 @@ import (
 	"testing"
 )
 
+func FuzzCanonicalEndpoint(f *testing.F) {
+	for _, seed := range []string{"https://mcp.example.test/mcp", "https://[2001:db8::1]/mcp", "https://example.test:443/mcp", "https://example.test/a/../mcp", ""} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		if len(raw) > 4096 {
+			t.Skip()
+		}
+		u, err := parseApprovalPageBase(raw)
+		if err != nil {
+			return
+		}
+		if u.String() != raw {
+			t.Fatalf("accepted noncanonical endpoint %q as %q", raw, u.String())
+		}
+	})
+}
+
 func TestCanonicalEndpoint(t *testing.T) {
 	tests := []struct {
 		name string
@@ -46,6 +64,12 @@ func TestCanonicalEndpoint(t *testing.T) {
 				t.Errorf("canonicalEndpoint(%q) = %v, want %v", tt.url, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestParseApprovalPageBaseRejectsNoncanonicalScheme(t *testing.T) {
+	if _, err := parseApprovalPageBase("hTtps://mcp.example.test/mcp"); err == nil {
+		t.Fatal("parseApprovalPageBase accepted a mixed-case scheme")
 	}
 }
 

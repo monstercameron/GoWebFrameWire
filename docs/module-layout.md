@@ -7,7 +7,11 @@ github.com/monstercameron/GoWebFrameWire
 ```
 
 It targets Go 1.28. The root uses the standard library and the published
-GoWebFrameWerks v1.14.2 module for first-party contracts. The native server
+GoWebFrameWerks v1.16.0 module for first-party contracts and routed tunnel
+budget, admission, completion and delivery-check options. Werks' RFC 8441
+server and proxy support is tested in
+[PR #148](https://github.com/monstercameron/GoWebFrameWerks/pull/148), separate
+from this released dependency pin. The native server
 imports Werks' handler, RPC and identity APIs. The portable HTTP chain uses
 only `net/http`. Keep third-party drivers, site tools and gRPC peers isolated.
 
@@ -19,7 +23,7 @@ the nested module; verify it from `site/` separately.
 
 The [console example](../examples/console/README.md) currently uses the public Wire commit `c6ca488`, Werks v1.14.2 and Widgets v0.15.3. Its own module keeps Widgets out of the core server. CI checks native and Wasm builds. The browser test runs separately with Playwright.
 
-The optional [SQL module](../providers/sql/README.md) keeps each database driver in its own package. The current aligned root tuple for MCP, SQL and SQL MCP feed is Wire commit `a56fe9d` (`v0.1.0-draft.3.0.20261220232547-a56fe9de098c`).
+The optional [SQL module](../providers/sql/README.md) keeps each database driver in its own package. The current aligned root tuple for MCP, SQL and SQL MCP feed is Wire commit `b67667e` (`v0.1.0-draft.3.0.20261221021408-b67667ede5df`).
 
 The optional [MCP module](../mcp/README.md) uses the same Wire snapshot as SQL and isolates the official Go SDK from the root dependency graph.
 
@@ -65,13 +69,13 @@ consumer dependency.
 On Windows ARM64 with Go 1.28rc1 and an empty module cache, bare `go get`
 selected `v0.1.0-draft.3` via the default proxy. A consumer ran `wire.Chain`,
 verified its response header and returned HTTP 204. CI repeats the public
-installation in an external module. For the same test, copy `chain_test.go`
+installation in an external module. For the same test, copy `wire/chain_test.go`
 to a fresh directory and run the following commands.
 
 ```sh
 export GOWORK=off
 go mod init example.com/consumer
-go get github.com/monstercameron/GoWebFrameWire
+go get github.com/monstercameron/GoWebFrameWire/wire
 go mod tidy
 go mod verify
 go list -m all

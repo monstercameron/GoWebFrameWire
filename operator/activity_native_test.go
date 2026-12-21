@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
-	wire "github.com/monstercameron/GoWebFrameWire"
 	"github.com/monstercameron/GoWebFrameWire/identity"
+	wire "github.com/monstercameron/GoWebFrameWire/wire"
 )
 
 type activityAuthenticator struct{ principal identity.Principal }
