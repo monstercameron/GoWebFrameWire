@@ -15,6 +15,19 @@ resource policy, SQL schema and business effects remain application-owned.
 Werks owns its hooks and shared RPC contracts; Wire owns its adapters and
 provider-neutral contracts; provider modules own their backend details.
 
+## Exact upstream qualification
+
+Run the **Downstream compatibility** workflow with explicit Werks and Widgets
+tags or commit SHAs. It creates an isolated Go workspace from those checkouts,
+records their commit IDs and the resolved module graph, and fails unless both
+framework modules resolve to the requested checkout. It vets, builds and tests
+Wire's Go modules and builds and tests the production site against that tuple.
+Use the uploaded `compatibility-version-tuple` artifact when recording a
+qualification result. This is a component compatibility lane; it does not
+claim that the generated feed, browser interaction, SSR hydration, cancelled
+stream or two-instance deployment has passed. Those checks require the feed
+template and integration tracked by [Werks #95](https://github.com/monstercameron/GoWebFrameWerks/issues/95).
+
 The `v0.1.0-draft.3` tag provides `wire.Chain`. The development server uses
 Werks v1.14.2. The [contract fixtures](upstream-fixtures.md) distinguish
 tested hooks from integration work still required. The [native peer](../interop/native/)
