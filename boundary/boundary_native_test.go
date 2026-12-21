@@ -166,6 +166,30 @@ func TestCookieProtectionUsesVerifiedProxyHost(t *testing.T) {
 	}
 }
 
+func BenchmarkNewDirectHTTPBoundary(b *testing.B) {
+	mw, err := New(Config{
+		Hosts:         []string{"feed.example.test"},
+		PublicOrigins: []string{"https://feed.example.test"},
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		r := httptest.NewRequest(http.MethodGet, "https://feed.example.test/health", nil)
+		r.RemoteAddr = "192.0.2.7:443"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusNoContent {
+			b.Fatalf("got status %d, want %d", w.Code, http.StatusNoContent)
+		}
+	}
+}
+
 type countingReader struct{ read bool }
 
 func (r *countingReader) Read([]byte) (int, error) { r.read = true; return 0, io.EOF }

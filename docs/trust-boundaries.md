@@ -136,7 +136,22 @@ projections.
 ## Evidence status
 
 These are design decisions and test vectors for A04. The APIs and behaviors
-referenced above remain proposals where the linked documents say so; passing
-these scenarios requires future executable provider, cache, stream, SSR, MCP,
-and two-instance tests. No security claim or integration result is implied by
-this document.
+referenced above remain proposals where the linked documents say so. Several
+component tests exist, but no single run proves every scenario or the full
+production deployment. The coverage map below distinguishes tested paths from
+remaining integration work. No broader security claim is implied by this
+document.
+
+### Executable coverage map
+
+| Boundary | Executable evidence | Remaining limit |
+| --- | --- | --- |
+| Proxy identity and host/origin | `boundary/boundary_native_test.go`, `peer_native_test.go` | No production ingress was exercised. |
+| Tenant policy and delegated approval | `auth_native_test.go`, `mcp/action_test.go`, `providers/sql/examples/feedcommit/` | Full provider and two-instance business flows require the database CI job. |
+| Grant revocation and protected delivery | `delivery/delivery_native_test.go`; `providers/sql/pggrant/grant_test.go` uses two pools and a guarded stream | CI PostgreSQL job [156468772503](https://github.com/monstercameron/GoWebFrameWire/actions/runs/50707033865/job/156468772503) passed `TestPostgresRevocationStopsSecondInstanceStream`: the protected frame was denied 2.638 ms after revoke began in this run. This single sample is not a worst-case guarantee. Independent browser clients and unrelated multiplexed sessions are not covered. The integration is skipped locally without `WIRE_POSTGRES_DSN`. |
+| Tool projection and safe errors | `mcp/server_test.go`, `mcp/query_test.go`, `mcp/action_test.go` | Does not establish every possible future shared-struct schema change. |
+| Operator reports, audit and diagnostics | `operator/status_native_test.go`, `telemetry_native_test.go`, `audit/audit_native_test.go`, `trace/trace_test.go` | No deployed audit collector, external trace exporter, or production log sink was exercised. |
+| Hydration and private cache | `render/scope_native_test.go`, `cache/cache_test.go`, `fragment/submit_native_test.go` | Full browser persistence and end-to-end SSR hydration are not covered by this local suite. |
+
+These are component and provider tests, not an end-to-end proof of every
+synthetic scenario. Keep the remaining integration gaps explicit.

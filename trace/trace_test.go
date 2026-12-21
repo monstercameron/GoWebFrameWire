@@ -54,6 +54,28 @@ func TestBoundary(t *testing.T) {
 	}
 }
 
+func TestBoundaryStripsCanaryBaggageAndVendorState(t *testing.T) {
+	const token = "SYN_BEARER_002"
+	req := httptest.NewRequest(http.MethodGet, "/?email=SYN_EMAIL_005", nil)
+	req.Header.Set("Traceparent", validTraceparent)
+	req.Header.Set("Baggage", "token="+token)
+	req.Header.Set("Tracestate", "vendor=SYN_PRIVATE_004")
+	var serialized string
+	Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		trace, ok := rpc.TraceFromContext(r.Context())
+		if !ok {
+			t.Fatal("trace missing from context")
+		}
+		serialized = r.Header.Get("Baggage") + r.Header.Get("Tracestate") + rpc.FormatTraceparent(trace)
+		w.WriteHeader(http.StatusNoContent)
+	}), false).ServeHTTP(httptest.NewRecorder(), req)
+	for _, canary := range []string{token, "SYN_PRIVATE_004"} {
+		if strings.Contains(serialized, canary) {
+			t.Errorf("trace output exposed %q: %s", canary, serialized)
+		}
+	}
+}
+
 func TestInjectHTTP(t *testing.T) {
 	parent := rpc.NewTraceContext()
 	parent.TraceState = "user=secret"

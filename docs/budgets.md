@@ -90,6 +90,19 @@ not prove measured resource use. Run `go test ./internal/budget` with the
 recorded Go toolchain. A reviewed decision is required to loosen a target;
 update this table, the check and the evidence plan together.
 
+Local measurements are recorded in [`budget-local-results.md`](budget-local-results.md).
+They cover only an in-process HTTP boundary workload and a shortened soak of
+that workload. They do not convert any two-instance Linux reference target in
+the table above from “unmeasured target” to a measured result. Wire does not
+currently expose one runtime configuration covering all proposed connection,
+stream, frame, queue, retry, lease, and recovery budgets.
+
+The CI PostgreSQL job [156468772503](https://github.com/monstercameron/GoWebFrameWire/actions/runs/50707033865/job/156468772503)
+also ran `TestPostgresRevocationStopsSecondInstanceStream`; its single observed
+revocation-to-denied-frame interval was 2.638 ms. This is a functional test
+sample, not a latency distribution or proof of the five-second worst-case
+fleet target.
+
 ## Results record
 
 For each run, attach: exact version tuple and artifact digests; workload
