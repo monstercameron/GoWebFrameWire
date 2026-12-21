@@ -25,6 +25,8 @@ Import `"github.com/monstercameron/GoWebFrameWire/wire"`; the package name is `w
 go get github.com/monstercameron/GoWebFrameWire/wire@v0.2.0
 ```
 
+Follow the [getting started guide](docs/getting-started.md) for a complete deployable server example.
+
 The optional modules are tagged separately. Add only the ones you use:
 
 ```sh
