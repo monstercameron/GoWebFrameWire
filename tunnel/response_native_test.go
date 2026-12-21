@@ -31,6 +31,8 @@ func TestRoutedTunnelValidatesUpstreamResponses(t *testing.T) {
 		invalidType   = "/test.Service/InvalidContentType"
 		trailersOnly  = "/test.Service/TrailersOnly"
 		validResponse = "/test.Service/Valid"
+		truncated     = "/test.Service/Truncated"
+		oversized     = "/test.Service/Oversized"
 	)
 	backend := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.ProtoMajor != 2 {
@@ -86,6 +88,25 @@ func TestRoutedTunnelValidatesUpstreamResponses(t *testing.T) {
 				return
 			}
 			w.Header().Set("Grpc-Status", "0")
+		case truncated:
+			w.Header().Set("Content-Type", "application/grpc")
+			w.Header().Add("Trailer", "Grpc-Status")
+			// End the HTTP/2 stream before the declared gRPC message completes.
+			if _, err := w.Write([]byte{0, 0, 0, 0, 8, 'x'}); err != nil {
+				t.Errorf("write truncated message: %v", err)
+				return
+			}
+			panic(http.ErrAbortHandler)
+		case oversized:
+			w.Header().Set("Content-Type", "application/grpc")
+			w.Header().Add("Trailer", "Grpc-Status")
+			frame, err := grpcws.EncodeLPM(make([]byte, grpcws.DefaultMaxMessageBytes+1), false)
+			if err != nil {
+				t.Errorf("encode oversized response: %v", err)
+				return
+			}
+			_, _ = w.Write(frame) // The proxy may cancel once it rejects the oversized frame.
+			w.Header().Set("Grpc-Status", "0")
 		default:
 			t.Errorf("unexpected upstream method %q", r.URL.Path)
 			http.Error(w, "unexpected method", http.StatusInternalServerError)
@@ -105,6 +126,8 @@ func TestRoutedTunnelValidatesUpstreamResponses(t *testing.T) {
 		invalidType:   backend.URL,
 		trailersOnly:  backend.URL,
 		validResponse: backend.URL,
+		truncated:     backend.URL,
+		oversized:     backend.URL,
 	}
 	s, err := wire.New(
 		wire.WithAuthenticator("wire-test", testAuthenticator{}),
@@ -148,6 +171,8 @@ func TestRoutedTunnelValidatesUpstreamResponses(t *testing.T) {
 		{name: "HTTP failure with OK status", method: httpFailure, wantCode: grpcws.Unavailable, wantError: true},
 		{name: "trailers-only error is preserved", method: trailersOnly, wantCode: grpcws.PermissionDenied, wantError: true},
 		{name: "valid response succeeds", method: validResponse, wantValue: "request"},
+		{name: "truncated HTTP/2 body fails", method: truncated, wantCode: grpcws.Unavailable, wantError: true},
+		{name: "over-limit response fails", method: oversized, wantError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			value, err := grpcws.Unary(ctx, client, tc.method, "request", grpcws.StringCodec{}, grpcws.StringCodec{})
@@ -167,6 +192,16 @@ func TestRoutedTunnelValidatesUpstreamResponses(t *testing.T) {
 				t.Fatalf("call got (%q, %v), want (%q, nil)", value, err, tc.wantValue)
 			}
 		})
+	}
+
+	compressedClient, err := grpcws.Dial(ctx, "ws"+strings.TrimPrefix(front.URL, "http")+"/_fw/grpc-ws", grpcws.WithOrigin(front.URL), grpcws.WithCompression(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = compressedClient.Close() })
+	value, err := grpcws.Unary(ctx, compressedClient, validResponse, "compressed request", grpcws.StringCodec{}, grpcws.StringCodec{})
+	if err != nil || value != "compressed request" {
+		t.Fatalf("compressed call got (%q, %v), want (%q, nil)", value, err, "compressed request")
 	}
 	if err := s.Shutdown(ctx); err != nil {
 		t.Fatalf("shutdown tunnel: %v", err)
