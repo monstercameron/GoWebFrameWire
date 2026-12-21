@@ -145,3 +145,10 @@ jobs:
           name: wire-toolchain-and-module-list
           path: ${{ runner.temp }}/wire-toolchain.txt
           if-no-files-found: error
+
+  compatibility:
+    name: Exact upstream and feed compatibility
+    uses: ./.github/workflows/compatibility.yml
+    with:
+      werks_ref: wire-feed-template
+      feed_werks_ref: wire-feed-template
