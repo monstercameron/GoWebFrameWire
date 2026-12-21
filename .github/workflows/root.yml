@@ -41,6 +41,17 @@ jobs:
         with:
           go-version: '1.27.x'
           cache: false
+      - name: Install PostgreSQL restore tools
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl ca-certificates
+          sudo install -d /usr/share/postgresql-common/pgdg
+          curl --fail --silent --show-error https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo tee /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc >/dev/null
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-17
       - name: Exercise disposable SQL servers and file-backed SQLite
         env:
           GOWORK: 'off'
@@ -48,6 +59,7 @@ jobs:
           WIRE_POSTGRES_DSN: postgres://wire:wire_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/wire_test?sslmode=disable
           WIRE_MYSQL_DSN: wire:wire_ci@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/wire_test
           WIRE_TEST_MIGRATIONS: '1'
+          WIRE_TEST_RESTORE: '1'
         run: |
           go -C providers/sql test -count=1 -timeout=120s -v ./...
           go -C providers/sql/mcpfeed test -race -count=1 -timeout=120s -v ./...
