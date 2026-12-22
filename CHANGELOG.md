@@ -10,6 +10,7 @@
 - Add content ETags, file options, `Accept` negotiation and dynamic compression to `compresshttp`.
 - Add `Server.RevokeSession`, which closes tunnels opened through `WithTunnel` for one grant revision.
 - Add `tunnel.Config.Recheck` to check authorization again when a response is delivered.
+- Test two instances through a PostgreSQL outage that begins with a lost commit acknowledgement: readiness, event cursors, cache trust, revocation and replay.
 
 ## 0.3.0
 
