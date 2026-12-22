@@ -75,10 +75,21 @@ type Config struct {
 	MaxStreamQueueBytes  int
 	MaxSocketQueueBytes  int
 	QueueBudget          *grpcws.QueueBudget
-	Authorize            Authorizer
-	Recheck              Rechecker
-	Delegate             Delegator
-	Logger               *slog.Logger
+	// CallTimeouts bounds the total time of each call to a routed method, from
+	// its admission. The caller may set a shorter deadline. A method without an
+	// entry has no limit of its own; leave long-lived streams out.
+	CallTimeouts map[string]time.Duration
+	// StreamIdleTimeout ends a call that has carried no message bytes in either
+	// direction for this long. Zero disables it. A service that sends rarely
+	// must send heartbeats more often than this.
+	StreamIdleTimeout time.Duration
+	// SocketIdleTimeout closes a socket that has had no open call for this
+	// long. Pings do not count as use. Zero disables it.
+	SocketIdleTimeout time.Duration
+	Authorize         Authorizer
+	Recheck           Rechecker
+	Delegate          Delegator
+	Logger            *slog.Logger
 }
 
 // Bridge owns one routed Werks proxy and its pooled HTTP/2 transport.
@@ -89,6 +100,8 @@ type Bridge struct {
 	transport *http.Transport
 	logger    *slog.Logger
 	recheck   Rechecker
+	routed    map[string]string
+	idle      time.Duration
 	mu        sync.Mutex
 	sockets   map[grantKey]map[*trackedConn]struct{}
 	cancels   map[grantKey]map[*cancelRegistration]struct{}
@@ -141,6 +154,16 @@ func New(cfg Config) (*Bridge, error) {
 		}
 		routes[method] = "https://" + u.Host
 	}
+	callTimeouts := make(map[string]time.Duration, len(cfg.CallTimeouts))
+	for method, d := range cfg.CallTimeouts {
+		if _, ok := routes[method]; !ok || d <= 0 {
+			return nil, errors.New("tunnel: call timeouts must be positive and name routed methods")
+		}
+		callTimeouts[method] = d
+	}
+	if cfg.StreamIdleTimeout < 0 || cfg.SocketIdleTimeout < 0 {
+		return nil, errors.New("tunnel: idle timeouts must not be negative")
+	}
 	// Wasm clients automatically include their build. The service may use
 	// it for compatibility checks only, never as a credential.
 	allowed := map[string]bool{grpcws.MetadataFWBuild: true}
@@ -163,7 +186,7 @@ func New(cfg Config) (*Bridge, error) {
 	protocols.SetHTTP2(true)
 	base := &http.Transport{TLSClientConfig: tlsConfig, Protocols: &protocols, DisableCompression: true, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second}
 	client := &http.Client{
-		Transport:     delegationTransport{base: base, delegate: cfg.Delegate},
+		Transport:     delegationTransport{base: base, delegate: cfg.Delegate, timeouts: callTimeouts, idle: cfg.StreamIdleTimeout},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("tunnel: redirects are disabled") },
 	}
 	logger := cfg.Logger
@@ -171,7 +194,7 @@ func New(cfg Config) (*Bridge, error) {
 		logger = slog.Default()
 	}
 	bridge := &Bridge{
-		transport: base, logger: logger, recheck: cfg.Recheck, sockets: make(map[grantKey]map[*trackedConn]struct{}),
+		transport: base, logger: logger, recheck: cfg.Recheck, routed: routes, idle: cfg.SocketIdleTimeout, sockets: make(map[grantKey]map[*trackedConn]struct{}),
 		cancels: make(map[grantKey]map[*cancelRegistration]struct{}), revoked: make(map[grantKey]struct{}),
 		inflight: make(map[grantKey]int),
 	}
@@ -222,6 +245,10 @@ func (b *Bridge) deliveryCheck(ctx context.Context, info *grpcws.StreamInfo) (re
 
 func (b *Bridge) admit(authorize Authorizer, allowed map[string]bool) grpcws.ProxyAdmission {
 	return func(ctx context.Context, call grpcws.ProxyCall) (result error) {
+		idle, _ := ctx.Value(socketIdleKey{}).(*socketIdle)
+		if !idle.begin() {
+			return grpcws.NewStatus(grpcws.Unavailable, "connection idle timeout")
+		}
 		// OPEN callbacks run outside net/http's recovery boundary.
 		defer func() {
 			if recover() != nil {
@@ -271,6 +298,11 @@ func (b *Bridge) admit(authorize Authorizer, allowed map[string]bool) grpcws.Pro
 }
 
 func (b *Bridge) complete(ctx context.Context, call grpcws.ProxyCall, result grpcws.ProxyResult) {
+	// Werks completes every call, but admits only calls to a routed method.
+	if _, admitted := b.routed[call.FullMethod]; admitted {
+		idle, _ := ctx.Value(socketIdleKey{}).(*socketIdle)
+		idle.end()
+	}
 	connectionID, _ := ctx.Value(connectionKey{}).(string)
 	b.logger.LogAttrs(ctx, slog.LevelInfo, "tunnel call complete",
 		slog.String("request_id", safeRequestID(app.RequestIDFromContext(ctx))),
@@ -373,6 +405,11 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx = context.WithValue(ctx, connectionKey{}, connectionID)
+	if b.idle > 0 {
+		idle := newSocketIdle(b.idle, registration.stop)
+		defer idle.stop()
+		ctx = context.WithValue(ctx, socketIdleKey{}, idle)
+	}
 	w = expiringWriter{ResponseWriter: trackingWriter{ResponseWriter: w, bridge: b, key: key}, expires: p.ExpiresAt}
 	b.proxy.ServeHTTP(w, r.WithContext(ctx))
 }
@@ -511,9 +548,31 @@ func (b *Bridge) Drain(ctx context.Context) error {
 type delegationTransport struct {
 	base     http.RoundTripper
 	delegate Delegator
+	timeouts map[string]time.Duration
+	idle     time.Duration
 }
 
 func (t delegationTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	total := t.timeouts[req.URL.Path]
+	if total <= 0 && t.idle <= 0 {
+		return t.roundTrip(req)
+	}
+	ctx, limits := newCallLimits(req.Context(), total, t.idle)
+	limited := req.WithContext(ctx)
+	if req.Body != nil {
+		limited.Body = activeBody{ReadCloser: req.Body, limits: limits}
+	}
+	resp, err := t.roundTrip(limited)
+	if err != nil {
+		err = limitError(ctx, err)
+		limits.stop()
+		return nil, err
+	}
+	limitResponse(ctx, resp, limits)
+	return resp, nil
+}
+
+func (t delegationTransport) roundTrip(req *http.Request) (*http.Response, error) {
 	principal, ok := identity.From(req.Context())
 	if !ok {
 		return nil, errors.New("tunnel: expired identity")
@@ -523,6 +582,11 @@ func (t delegationTransport) RoundTrip(req *http.Request) (*http.Response, error
 	deadline, ok := ctx.Deadline()
 	if !ok || principal.ExpiresAt.Before(deadline) {
 		deadline = principal.ExpiresAt
+	}
+	if total := t.timeouts[req.URL.Path]; total > 0 {
+		if limit := time.Now().Add(total); limit.Before(deadline) {
+			deadline = limit
+		}
 	}
 	token, err := t.credential(ctx, principal, req.URL.Path, deadline)
 	if err != nil || !validBearer(token) {
