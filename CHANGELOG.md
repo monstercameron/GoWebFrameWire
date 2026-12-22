@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- Require GoWebFrameWerks v1.18.0. Wire serves and proxies the grpc-ws tunnel over HTTP/2 Extended CONNECT, with a Chromium test of a two-hop reference ingress.
+- Run SSR admission after guards and before loaders, pass route render deadlines to loaders, and scope private component caches by user, session, locale, build and permission revision.
+- Authorize every tunnel OPEN against registered methods with fixed route targets. A rejected OPEN never dials a backend.
+- Add `examples/quickstart`, a production-shaped server you can copy, and `docs/getting-started.md`.
+- Add a support matrix, a contracts document and operator runbooks under `docs/`, with a check that keeps their links valid.
+- Fix CI: the consumer-install step and the fuzz job now point at the moved package paths.
+
 ## 0.2.0
 
 Breaking: the `wire` package moved out of the repository root.

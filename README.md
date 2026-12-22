@@ -19,10 +19,10 @@ Use Go 1.28rc1 or a compatible newer toolchain. Inside a Go module, run
 go get github.com/monstercameron/GoWebFrameWire/wire
 ```
 
-Import `"github.com/monstercameron/GoWebFrameWire/wire"`; the package name is `wire`. The repository root holds only the module definition and documentation, and every package lives in its own directory. Pin the current release with `@v0.2.0`:
+Import `"github.com/monstercameron/GoWebFrameWire/wire"`; the package name is `wire`. The repository root holds only the module definition and documentation, and every package lives in its own directory. Pin the current release with `@v0.3.0`:
 
 ```sh
-go get github.com/monstercameron/GoWebFrameWire/wire@v0.2.0
+go get github.com/monstercameron/GoWebFrameWire/wire@v0.3.0
 ```
 
 Follow the [getting started guide](docs/getting-started.md) for a complete deployable server example.
@@ -30,11 +30,11 @@ Follow the [getting started guide](docs/getting-started.md) for a complete deplo
 The optional modules are tagged separately. Add only the ones you use:
 
 ```sh
-go get github.com/monstercameron/GoWebFrameWire/providers/sql@v0.2.0      # SQLite, PostgreSQL and MySQL providers
-go get github.com/monstercameron/GoWebFrameWire/mcp@v0.2.0                # MCP resource adapter
-go get github.com/monstercameron/GoWebFrameWire/socket@v0.2.0             # application WebSockets
-go get github.com/monstercameron/GoWebFrameWire/providers/s3@v0.2.0       # S3 object signer
-go get github.com/monstercameron/GoWebFrameWire/providers/sql/mcpfeed@v0.2.0
+go get github.com/monstercameron/GoWebFrameWire/providers/sql@v0.3.0      # SQLite, PostgreSQL and MySQL providers
+go get github.com/monstercameron/GoWebFrameWire/mcp@v0.3.0                # MCP resource adapter
+go get github.com/monstercameron/GoWebFrameWire/socket@v0.3.0             # application WebSockets
+go get github.com/monstercameron/GoWebFrameWire/providers/s3@v0.3.0       # S3 object signer
+go get github.com/monstercameron/GoWebFrameWire/providers/sql/mcpfeed@v0.3.0
 ```
 
 Use `@main` for the latest merged development APIs. The native server wraps `http.Handler` and supports graceful drain, protected routes, scoped identities, Werks session cookies and dependency probes. See the [server example](wire/example_native_test.go) and [tested upstream contracts](docs/upstream-fixtures.md). These APIs can change before v1.
