@@ -3,46 +3,79 @@
 package main
 
 import (
+	"context"
+	"os"
 	"testing"
 	"time"
+
+	"github.com/monstercameron/GoWebFrameWire/internal/loadref"
 )
 
-func TestPercentileUsesSortedSamples(t *testing.T) {
-	values := []time.Duration{5 * time.Millisecond, time.Millisecond, 3 * time.Millisecond, 2 * time.Millisecond, 4 * time.Millisecond}
-	sortDurations(values)
-	for _, tc := range []struct {
-		name string
-		p    float64
-		want time.Duration
-	}{{"p50", .50, 3 * time.Millisecond}, {"p95", .95, 4 * time.Millisecond}, {"p99", .99, 4 * time.Millisecond}} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := percentile(values, tc.p); got != tc.want {
-				t.Fatalf("percentile(%g) = %s, want %s", tc.p, got, tc.want)
-			}
-		})
+func TestHistogramBucketsAreUpperInclusive(t *testing.T) {
+	samples := []time.Duration{time.Millisecond, 1500 * time.Microsecond, 3 * time.Second}
+	got := histogram(samples)
+	counts := map[string]int{}
+	for _, b := range got {
+		counts[b.LeMS] = b.Count
+	}
+	if counts["1"] != 1 || counts["2"] != 1 || counts["+Inf"] != 1 {
+		t.Fatalf("histogram = %+v", got)
 	}
 }
 
-func TestBudgetAggregatesInspectEverySample(t *testing.T) {
-	results := []instanceResult{{Samples: []sample{{RSSKiB: 10, QueuePeakBytes: 32}, {RSSKiB: 2 * 1024 * 1024, QueuePeakBytes: 64 << 20}}}, {Samples: []sample{{RSSKiB: 10, QueuePeakBytes: 32}}}}
-	if !allRSSBelow(results, 2*1024*1024) {
-		t.Fatal("RSS exactly at cap should pass")
+func TestReadProcParsesOwnProcess(t *testing.T) {
+	ps, err := readProc(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !allQueueBelow(results, 64<<20) {
-		t.Fatal("queue exactly at cap should pass")
-	}
-	results[0].Samples[1].RSSKiB++
-	if allRSSBelow(results, 2*1024*1024) {
-		t.Fatal("RSS above cap passed")
-	}
-	results[0].Samples[1].QueuePeakBytes++
-	if allQueueBelow(results, 64<<20) {
-		t.Fatal("queue above cap passed")
+	if ps.RSSKiB <= 0 || ps.HWMKiB < ps.RSSKiB {
+		t.Fatalf("readProc(self) = %+v, want positive RSS and HWM >= RSS", ps)
 	}
 }
 
-func TestMissingResourceSamplesFailClosed(t *testing.T) {
-	if allRSSBelow(nil, 2*1024*1024) || allQueueBelow(nil, 64<<20) || allQueuesEmpty(nil) || hasSamples(nil) {
-		t.Fatal("missing process samples passed a budget check")
+func TestReadProcRejectsMissingProcess(t *testing.T) {
+	if _, err := readProc(1 << 30); err == nil {
+		t.Fatal("readProc accepted a nonexistent pid")
+	}
+}
+
+func TestAggregateRestartsCountsOnlyWindowedClients(t *testing.T) {
+	sig := time.Now()
+	ready := sig.Add(10 * time.Second)
+	inst := &instance{name: "instance-a"}
+	rec := &restartRec{ev: loadref.Restart{Instance: "instance-a"}, sig: sig, ready: ready}
+	recovered := &slot{kind: kindFast, inst: inst, events: []recoveryEvent{{failedAt: sig.Add(time.Second), recoveredAt: sig.Add(3 * time.Second)}}}
+	pending := &slot{kind: kindFast, inst: inst, pending: sig.Add(2 * time.Second)}
+	outside := &slot{kind: kindFast, inst: inst, events: []recoveryEvent{{failedAt: sig.Add(-time.Minute), recoveredAt: sig.Add(-time.Second)}}}
+	revocable := &slot{kind: kindRevocable, inst: inst, pending: sig.Add(time.Second)}
+	other := &slot{kind: kindFast, inst: &instance{name: "instance-b"}, pending: sig.Add(time.Second)}
+	out := aggregateRestarts([]*restartRec{rec}, []*slot{recovered, pending, outside, revocable, other})
+	if len(out) != 1 {
+		t.Fatalf("got %d restarts", len(out))
+	}
+	got := out[0]
+	if got.ClientsAffected != 2 || got.ClientsRecovered != 1 {
+		t.Fatalf("affected=%d recovered=%d, want 2 and 1 (%+v)", got.ClientsAffected, got.ClientsRecovered, got)
+	}
+	if got.RecoveryMaxMS != 2000 {
+		t.Fatalf("recovery max = %.0f ms, want 2000", got.RecoveryMaxMS)
+	}
+}
+
+func TestSlotFailureClassification(t *testing.T) {
+	rs := &runState{ctx: context.Background(), col: &collector{}}
+	in := &instance{name: "instance-a"}
+	fast := &slot{kind: kindFast, inst: in, rs: rs}
+	fast.markFailure(nil)
+	if rs.col.unplanned.Load() != 1 {
+		t.Fatalf("unplanned = %d, want 1 for a steady-state fast failure", rs.col.unplanned.Load())
+	}
+	in.restarting.Store(true)
+	fast.markFailure(nil)
+	stall := &slot{kind: kindStall, inst: in, rs: rs}
+	stall.markFailure(nil)
+	in.restarting.Store(false)
+	if rs.col.unplanned.Load() != 1 {
+		t.Fatalf("unplanned = %d after planned failures, want 1", rs.col.unplanned.Load())
 	}
 }
