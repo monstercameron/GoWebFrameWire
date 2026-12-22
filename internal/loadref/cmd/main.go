@@ -271,8 +271,8 @@ func runInstance(wirePort, metricsPort int) error {
 		TLSConfig:            &tls.Config{RootCAs: roots},
 		MaxMessageBytes:      loadref.FrameLimitBytes,
 		MaxConcurrentStreams: loadref.StreamsPerConnection,
-		MaxStreamQueueBytes:  16 << 10,
-		MaxSocketQueueBytes:  128 << 10,
+		MaxStreamQueueBytes:  loadref.StreamQueueLimitBytes + loadref.FrameHeaderBytes,
+		MaxSocketQueueBytes:  loadref.SocketQueueLimitBytes + loadref.StreamsPerConnection*loadref.FrameHeaderBytes,
 		QueueBudget:          queue,
 		Authorize: func(context.Context, identity.Principal, string, grpcws.Metadata) identity.Outcome {
 			return identity.Allow()

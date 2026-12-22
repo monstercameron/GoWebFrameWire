@@ -60,6 +60,11 @@ type Rechecker func(context.Context, identity.Principal, string) identity.Outcom
 // to 512 KiB. A net/http service advertises 1 MiB unless its
 // HTTP2Config.MaxReadFrameSize is lower, so set 16 KiB there for many
 // long-lived calls. grpc-go services already do.
+//
+// The queue limits count each message's 5-byte gRPC header, and
+// MaxMessageBytes does not. Set MaxStreamQueueBytes to at least
+// MaxMessageBytes+5, or a message of the maximum size is refused with
+// ResourceExhausted.
 type Config struct {
 	Routes               map[string]string
 	AllowedOrigins       []string

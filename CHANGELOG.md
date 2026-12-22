@@ -10,6 +10,7 @@
 - Add content ETags, file options, `Accept` negotiation and dynamic compression to `compresshttp`.
 - Add `Server.RevokeSession`, which closes tunnels opened through `WithTunnel` for one grant revision.
 - Add `tunnel.Config.Recheck` to check authorization again when a response is delivered.
+- Document that the tunnel's queue limits count each message's 5-byte gRPC header, so `MaxStreamQueueBytes` must be at least `MaxMessageBytes` + 5.
 
 ## 0.3.0
 
