@@ -90,6 +90,8 @@ func Subscribe[T any](ctx context.Context, reader Reader[T], stream string, afte
 // coalesced in a one-element channel. The returned error channel reports a
 // terminal wait failure; normal cancellation closes both channels without an
 // error.
+// Listen uses conn until both channels close. Cancel ctx and drain the channels
+// before closing conn.
 func Listen(ctx context.Context, conn *pgx.Conn) (<-chan struct{}, <-chan error, error) {
 	if ctx == nil || conn == nil {
 		return nil, nil, errors.New("pgevent: context and PostgreSQL connection are required")

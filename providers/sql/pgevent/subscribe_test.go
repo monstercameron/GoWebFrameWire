@@ -104,15 +104,16 @@ func TestPostgresPollingReplaysCommittedEventWithAttemptTrace(t *testing.T) {
 	}
 	defer func() {
 		stopListen()
-		if err := listener.Close(context.Background()); err != nil {
-			t.Error(err)
-		}
 		for range wake {
 		}
 		for err := range listenErrors {
 			if err != nil {
 				t.Errorf("listener returned error after cancellation: %v", err)
 			}
+		}
+		// Listen owns the connection until both channels close.
+		if err := listener.Close(context.Background()); err != nil {
+			t.Error(err)
 		}
 	}()
 	if want.Traceparent != rpc.FormatTraceparent(parent) {
