@@ -106,16 +106,45 @@ func TestShutdownHonorsContextWhileWorkerDrains(t *testing.T) {
 	}
 }
 
+func TestQueuePassesRecordContextValuesWithoutCancellation(t *testing.T) {
+	type key struct{}
+	gotValue := make(chan any, 1)
+	gotErr := make(chan error, 1)
+	q := New(slog.New(recordHandler{ctxHandle: func(ctx context.Context) {
+		gotValue <- ctx.Value(key{})
+		gotErr <- ctx.Err()
+	}}), 2)
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), key{}, "req-1"))
+	q.Logger().InfoContext(ctx, "traced")
+	cancel()
+	if err := q.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-gotValue; got != "req-1" {
+		t.Errorf("context value = %v, want req-1", got)
+	}
+	if err := <-gotErr; err != nil {
+		t.Errorf("context err = %v, want nil after the record's context was canceled", err)
+	}
+}
+
 type recordHandler struct {
-	level  *slog.LevelVar
-	handle func(slog.Record) error
+	level     *slog.LevelVar
+	handle    func(slog.Record) error
+	ctxHandle func(context.Context)
 }
 
 func (h recordHandler) Enabled(_ context.Context, level slog.Level) bool {
 	return h.level == nil || level >= h.level.Level()
 }
 
-func (h recordHandler) Handle(_ context.Context, record slog.Record) error {
+func (h recordHandler) Handle(ctx context.Context, record slog.Record) error {
+	if h.ctxHandle != nil {
+		h.ctxHandle(ctx)
+	}
+	if h.handle == nil {
+		return nil
+	}
 	return h.handle(record)
 }
 

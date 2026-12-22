@@ -19,7 +19,11 @@ func (s *Server) BeginDrain(ctx context.Context) error
 func (s *Server) Shutdown(ctx context.Context) error
 ```
 
-BeginDrain marks readiness false immediately. Keep serving normally while the ingress withdraws this instance. Wait for the configured propagation delay within the shutdown budget, then stop new requests and OPEN calls. Zero delay suits a single process. Shutdown ensures this phase has completed, waits for admitted work and cancels stragglers. Concurrent and repeated calls share one drain. The host owns the listener.
+BeginDrain marks readiness false immediately, then blocks for the propagation delay. Keep serving normally while the ingress withdraws this instance. Wait for the configured propagation delay within the shutdown budget, then stop new requests and OPEN calls. Zero delay suits a single process. Shutdown ensures this phase has completed, waits for admitted work and cancels stragglers. Concurrent and repeated calls share one drain. The host owns the listener, unless it uses `wire.Serve`.
+
+`wire.Serve(ctx, s, h, wire.Listen{...})` binds HTTP/1.1, HTTP/2, h2c and optional HTTP/3 listeners, wraps `h`, keeps probes on plain HTTP and runs the drain order above. `wire.CertFiles` reloads certificates when the files change, and `wire.SelfSigned` is for tests.
+
+Refusals while draining carry `Retry-After`, `Cache-Control: no-store` and, on HTTP/1.x, `Connection: close`. Set them with `WithRetryAfter` and `WithUnavailable`. `WithAccessLog` shapes the completion record, `WithPanicHandler` renders a page for a panic before commitment, and `DroppedLogs` counts records lost from the log queue.
 
 Proposed in Werks app. ListenAndServeContext currently only drains HTTP. Call w.BeginDrain before HTTP shutdown, then join w.Shutdown with HTTP shutdown. Use one fresh deadline independent of the cancelled serving context. Even if withdrawal times out, stop admission and close owned sockets.
 

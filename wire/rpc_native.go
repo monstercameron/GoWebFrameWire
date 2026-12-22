@@ -297,7 +297,10 @@ func (s *Server) earlyRPC(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(ctx))
 		}))
 		if err != nil {
-			return http.HandlerFunc(unavailable)
+			return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Cache-Control", "no-store")
+				http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+			})
 		}
 		routes[prefix+name] = handler
 	}

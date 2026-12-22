@@ -318,6 +318,14 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(sessionCtx)
 	defer cancel()
 	controller := http.NewResponseController(w)
+	if r.Method == http.MethodConnect {
+		// An HTTP/2 tunnel is one long request, so the host server's ReadTimeout
+		// and WriteTimeout would cut it off. The session expiry bounds it instead.
+		// Set this before registering, so it cannot undo a revocation's deadline.
+		// Writers without deadline support keep the server's own limits.
+		_ = controller.SetReadDeadline(p.ExpiresAt)
+		_ = controller.SetWriteDeadline(p.ExpiresAt)
+	}
 	registration := &cancelRegistration{active: true, terminate: func() {
 		cancel()
 		_ = r.Body.Close()
