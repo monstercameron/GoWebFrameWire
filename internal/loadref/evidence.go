@@ -150,21 +150,23 @@ type Missing struct {
 
 // Evidence is everything the driver measured in one run.
 type Evidence struct {
-	Connections     []int        `json:"connections"`
-	Streams         []int        `json:"streams"`
-	Frame           []FrameProbe `json:"frame"`
-	Unary           Latency      `json:"unary"`
-	Startup         Latency      `json:"startup"`
-	CPU             []CPU        `json:"cpu"`
-	MemoryPeakKiB   []int64      `json:"memory_peak_kib"`
-	QueuePeakBytes  []int        `json:"queue_peak_bytes"`
-	QueueFinalBytes []int        `json:"queue_final_bytes"`
-	Restarts        []Restart    `json:"restarts"`
-	Revocation      *Revocation  `json:"revocation"`
-	Goroutines      []Goroutines `json:"goroutines"`
-	Stalls          []Stall      `json:"stalls"`
-	UnplannedErrors uint64       `json:"unplanned_errors"`
-	Missing         []Missing    `json:"missing"`
+	Connections     []int           `json:"connections"`
+	Streams         []int           `json:"streams"`
+	Frame           []FrameProbe    `json:"frame"`
+	Deadlines       []DeadlineProbe `json:"deadlines"`
+	Idle            []IdleProbe     `json:"idle"`
+	Unary           Latency         `json:"unary"`
+	Startup         Latency         `json:"startup"`
+	CPU             []CPU           `json:"cpu"`
+	MemoryPeakKiB   []int64         `json:"memory_peak_kib"`
+	QueuePeakBytes  []int           `json:"queue_peak_bytes"`
+	QueueFinalBytes []int           `json:"queue_final_bytes"`
+	Restarts        []Restart       `json:"restarts"`
+	Revocation      *Revocation     `json:"revocation"`
+	Goroutines      []Goroutines    `json:"goroutines"`
+	Stalls          []Stall         `json:"stalls"`
+	UnplannedErrors uint64          `json:"unplanned_errors"`
+	Missing         []Missing       `json:"missing"`
 }
 
 // Summarize sorts samples and returns nearest-rank percentiles in ms.
@@ -229,6 +231,8 @@ func Evaluate(ev Evidence) []Check {
 	add(scaleCheck("streams", "active streams per instance", ev.Streams, StreamsPerInstance))
 
 	add(frameCheck(ev.Frame))
+	add(deadlineCheck(ev.Deadlines))
+	checks = append(checks, idleChecks(ev.Idle)...)
 
 	add(latencyCheck("unary_p95", "unary read latency p95", ev.Unary, ev.Unary.P95MS, UnaryP95LimitMS))
 	add(latencyCheck("unary_p99", "unary read latency p99", ev.Unary, ev.Unary.P99MS, UnaryP99LimitMS))

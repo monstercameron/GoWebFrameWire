@@ -187,8 +187,12 @@ func (b *backendProcess) stop() {
 // also happens when the parent dies.
 func runBackend() error {
 	backend := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.ProtoMajor != 2 || r.URL.Path != method {
+		if r.ProtoMajor != 2 || r.URL.Path != method && r.URL.Path != blockMethod {
 			http.Error(w, "invalid gRPC request", http.StatusBadRequest)
+			return
+		}
+		if r.URL.Path == blockMethod {
+			<-r.Context().Done()
 			return
 		}
 		w.Header().Set("Content-Type", "application/grpc")
@@ -267,13 +271,16 @@ func runInstance(wirePort, metricsPort int) error {
 	queue := grpcws.NewQueueBudget(loadref.AppQueueLimitBytes)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	bridge, err := tunnel.New(tunnel.Config{
-		Routes:               map[string]string{method: backend.URL},
+		Routes:               map[string]string{method: backend.URL, blockMethod: backend.URL},
 		TLSConfig:            &tls.Config{RootCAs: roots},
 		MaxMessageBytes:      loadref.FrameLimitBytes,
 		MaxConcurrentStreams: loadref.StreamsPerConnection,
 		MaxStreamQueueBytes:  16 << 10,
 		MaxSocketQueueBytes:  128 << 10,
 		QueueBudget:          queue,
+		CallTimeouts:         map[string]time.Duration{blockMethod: callTimeout},
+		StreamIdleTimeout:    streamIdleTimeout,
+		SocketIdleTimeout:    socketIdleTimeout,
 		Authorize: func(context.Context, identity.Principal, string, grpcws.Metadata) identity.Outcome {
 			return identity.Allow()
 		},
