@@ -408,6 +408,19 @@ func TestRevokeSessionClosesOnlyMatchingTunnel(t *testing.T) {
 	}
 }
 
+var trustTestServersOnce sync.Once
+
+// trustTestServers installs cert as the process fallback root. grpcws.Dial has
+// no TLS option, and x509.SetFallbackRoots panics when called twice, as it is
+// under -count. Every httptest TLS server presents the same certificate.
+func trustTestServers(cert *x509.Certificate) {
+	trustTestServersOnce.Do(func() {
+		roots := x509.NewCertPool()
+		roots.AddCert(cert)
+		x509.SetFallbackRoots(roots)
+	})
+}
+
 func TestRevokeSessionClosesOnlyMatchingExtendedConnectTunnel(t *testing.T) {
 	waitStarted := make(chan struct{}, 2)
 	waitCanceled := make(chan struct{}, 2)
@@ -471,10 +484,8 @@ func TestRevokeSessionClosesOnlyMatchingExtendedConnectTunnel(t *testing.T) {
 	front.Config.HTTP2 = &http.HTTP2Config{EnableConnectProtocol: true}
 	front.StartTLS()
 	t.Cleanup(front.Close)
-	frontRoots := x509.NewCertPool()
-	frontRoots.AddCert(front.Certificate())
 	t.Setenv("GODEBUG", "http2xconnect=1,x509usefallbackroots=1")
-	x509.SetFallbackRoots(frontRoots)
+	trustTestServers(front.Certificate())
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	newClient := func(grant string) *grpcws.Client {
