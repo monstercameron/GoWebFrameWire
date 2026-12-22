@@ -341,6 +341,15 @@ func (s *Server) DroppedLogs() uint64 {
 	return s.logs.Dropped()
 }
 
+// RevokeSession closes every tunnel that WithTunnel opened for one grant
+// revision and cancels its calls. Call it after the authoritative session store
+// commits logout or rotation. It does nothing without WithTunnel.
+func (s *Server) RevokeSession(grantID string, revision uint64) {
+	if s != nil && s.cfg.bridge != nil {
+		s.cfg.bridge.RevokeSession(grantID, revision)
+	}
+}
+
 // Draining reports withdrawal immediately, including the propagation delay.
 func (s *Server) Draining() bool {
 	s.mu.Lock()

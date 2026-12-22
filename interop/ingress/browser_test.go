@@ -71,6 +71,7 @@ func TestBrowser(t *testing.T) {
 			node := exec.CommandContext(ctx, "node", "browser_probe.cjs", front.URL+"/ws")
 			pin := sha256.Sum256(front.Certificate().RawSubjectPublicKeyInfo)
 			node.Env = append(os.Environ(), "WASM_PATH="+tc.artifact, "WIRE_TEST_SPKI="+base64.StdEncoding.EncodeToString(pin[:]))
+			node.Env = append(node.Env, browserStabilityEnv(t)...)
 			output, err := node.CombinedOutput()
 			t.Logf("%s", output)
 			if err != nil {
@@ -163,6 +164,7 @@ func runWireBridgeBrowser(t *testing.T, ctx context.Context, wasm string) {
 	pin := sha256.Sum256(ingress.Certificate().RawSubjectPublicKeyInfo)
 	node := exec.CommandContext(ctx, "node", "browser_probe.cjs", ingress.URL+"/_fw/grpc-ws")
 	node.Env = append(os.Environ(), "WASM_PATH="+wasm, "WIRE_TEST_SPKI="+base64.StdEncoding.EncodeToString(pin[:]))
+	node.Env = append(node.Env, browserStabilityEnv(t)...)
 	output, err := node.CombinedOutput()
 	t.Logf("%s", output)
 	if err != nil {

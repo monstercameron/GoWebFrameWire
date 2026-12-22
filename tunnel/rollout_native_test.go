@@ -96,6 +96,7 @@ func TestRetirementCrossesRoutedConnection(t *testing.T) {
 	if err := invoke(); err != nil {
 		t.Fatal(err)
 	}
+	revoked, _ := testAuthenticator{}.Authenticate(ctx, identity.Credential{}, "")
 	expired.Store(true)
 	for range 2 {
 		var reload *grpcws.ReloadRequiredError
@@ -105,6 +106,14 @@ func TestRetirementCrossesRoutedConnection(t *testing.T) {
 	}
 	if requests.Load() != 2 || writes.Load() != 1 {
 		t.Errorf("requests=%d, writes=%d, want two service requests and one write", requests.Load(), writes.Load())
+	}
+	(&wire.Server{}).RevokeSession("any", 1) // no tunnel: must not panic
+	s.RevokeSession(revoked.GrantID, revoked.Revision)
+	if err := invoke(); err == nil {
+		t.Error("call succeeded on a tunnel whose session the server revoked")
+	}
+	if requests.Load() != 2 {
+		t.Errorf("requests after revocation = %d, want still 2", requests.Load())
 	}
 	if err := s.Shutdown(ctx); err != nil {
 		t.Fatal(err)
