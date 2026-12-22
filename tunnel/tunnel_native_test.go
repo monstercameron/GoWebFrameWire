@@ -360,6 +360,13 @@ func TestRevokeSessionClosesOnlyMatchingTunnel(t *testing.T) {
 	if got, err := call(grantB, "b"); err != nil || got != "b" {
 		t.Fatalf("grant B initial call = (%q, %v)", got, err)
 	}
+	secondPrincipal := grpcws.WithOutgoingMetadata(ctx, grpcws.Pairs("authorization", "Bearer grant-b"))
+	if _, err := grpcws.UnaryMethod(secondPrincipal, grantA, method, "impersonate-b"); err == nil {
+		t.Fatal("second principal credentials on grant A tunnel succeeded")
+	}
+	if got, err := call(grantA, "a-still-bound"); err != nil || got != "a-still-bound" {
+		t.Fatalf("grant A call after rejected second identity = (%q, %v)", got, err)
+	}
 	if got, err := call(grantShort, "short"); err != nil || got != "short" {
 		t.Fatalf("short grant initial call = (%q, %v)", got, err)
 	}
