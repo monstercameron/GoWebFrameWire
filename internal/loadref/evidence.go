@@ -15,6 +15,8 @@ import (
 // Budget limits copied from docs/budgets.md. Do not relax them after a run.
 const (
 	FrameLimitBytes        = 16 << 10
+	StreamQueueLimitBytes  = 16 << 10
+	SocketQueueLimitBytes  = 128 << 10
 	ConnectionsPerInstance = 500
 	StreamsPerConnection   = 8
 	StreamsPerInstance     = ConnectionsPerInstance * StreamsPerConnection
@@ -36,6 +38,12 @@ const (
 	ReferenceVCPUs         = 8
 	ReferenceMinDuration   = 24 * time.Hour
 )
+
+// FrameHeaderBytes is the gRPC length prefix. The budgets bound payload, with
+// the header additional, but Werks counts the header against its queue limits.
+// Each configured limit therefore allows one header per stream on top of the
+// budget; without it a full 16 KiB payload can never be queued.
+const FrameHeaderBytes = 5
 
 // Status is the outcome of one budget check.
 type Status string

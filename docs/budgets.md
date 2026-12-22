@@ -64,7 +64,10 @@ how to measure; values are targets until a run proves otherwise.
 The queue limits compose: `stream queue × streams per socket ≤ socket queue`,
 and `socket queue × connections ≤ app queue`. Here 16 KiB × 8 = 128 KiB, and
 128 KiB × 500 = 62.5 MiB ≤ 64 MiB. This is a queued-payload ceiling, not an
-RSS estimate. Measure socket, TLS, Go object, database-pool and runtime
+RSS estimate. As with the tunnel frame, the 5-byte gRPC header is additional.
+Werks counts that header against its queue limits, so configure
+`MaxStreamQueueBytes` as 16 KiB + 5 and `MaxSocketQueueBytes` as 128 KiB + 40;
+500 sockets then need 62.52 MiB, still below the app cap. Measure socket, TLS, Go object, database-pool and runtime
 overhead inside the separate 2 GiB RSS ceiling. A queue setting that fits the
 arithmetic can still fail the RSS test.
 

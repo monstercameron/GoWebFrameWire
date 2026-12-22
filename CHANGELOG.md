@@ -10,6 +10,7 @@
 - Add content ETags, file options, `Accept` negotiation and dynamic compression to `compresshttp`.
 - Add `Server.RevokeSession`, which closes tunnels opened through `WithTunnel` for one grant revision.
 - Add `tunnel.Config.Recheck` to check authorization again when a response is delivered.
+- Document that the tunnel's queue limits count each message's 5-byte gRPC header, so `MaxStreamQueueBytes` must be at least `MaxMessageBytes` + 5.
 - Add `tunnel.Config.CallTimeouts`, `StreamIdleTimeout` and `SocketIdleTimeout`. All are off by default. Before, a quiet call or socket stayed open until its session ended.
 - Test two instances through a PostgreSQL outage that begins with a lost commit acknowledgement: readiness, event cursors, cache trust, revocation and replay.
 - Test the loss of a worker process at its job lease, and render admission at the reference limits.
