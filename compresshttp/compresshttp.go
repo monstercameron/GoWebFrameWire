@@ -6,15 +6,10 @@ package compresshttp
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io"
 	"io/fs"
-	"mime"
 	"net/http"
-	"path"
-	"strconv"
 	"strings"
 	"time"
 
@@ -27,82 +22,6 @@ type encoding struct {
 }
 
 var encodings = [...]encoding{{"zstd", ".zst"}, {"br", ".br"}, {"gzip", ".gz"}}
-
-// File returns a handler for one public file and its optional precompressed
-// siblings (name + ".gz", ".br" or ".zst"). The fs.FS must contain public,
-// non-sensitive files. Variants are selected per request and their byte
-// lengths, validators and ranges apply to the selected representation.
-// The handler is for static assets only; do not mount it on application,
-// streaming, upgraded or gRPC routes.
-//
-// The handler supports GET and HEAD. Unsupported methods receive 405. A
-// missing representation or a request that rejects every available coding
-// receives 404 or 406 respectively.
-func File(fsys fs.FS, name string) http.Handler {
-	if fsys == nil || !fs.ValidPath(name) || name == "." {
-		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			http.NotFound(w, nil)
-		})
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			w.Header().Set("Allow", "GET, HEAD")
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		if isExcludedRequest(r) {
-			http.NotFound(w, r)
-			return
-		}
-
-		addVary(w.Header(), "Accept-Encoding")
-		selected, file, info, ok := selectFile(fsys, name, r.Header.Values("Accept-Encoding"),
-			noTransform(r.Header.Values("Cache-Control")))
-		if !ok {
-			if anyRepresentation(fsys, name) {
-				http.Error(w, "no acceptable representation", http.StatusNotAcceptable)
-				return
-			}
-			http.NotFound(w, r)
-			return
-		}
-		defer file.Close()
-
-		if selected != "" {
-			w.Header().Set("Content-Encoding", selected)
-		}
-		if ct := mime.TypeByExtension(path.Ext(name)); ct != "" {
-			w.Header().Set("Content-Type", ct)
-		}
-		etag := fileETag(name, selected, info)
-		w.Header().Set("ETag", etag)
-		if !info.ModTime().IsZero() {
-			w.Header().Set("Last-Modified", info.ModTime().UTC().Format(http.TimeFormat))
-		}
-		w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
-		if preconditionFailed(r, etag, info.ModTime()) {
-			w.Header().Del("Content-Length")
-			w.WriteHeader(http.StatusPreconditionFailed)
-			return
-		}
-		if notModified(r, etag) {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
-		seeker, ok := file.(io.ReadSeeker)
-		if !ok {
-			http.Error(w, "file is not seekable", http.StatusInternalServerError)
-			return
-		}
-		serveReq := r
-		if len(r.Header.Values("If-None-Match")) > 0 {
-			serveReq = r.Clone(r.Context())
-			serveReq.Header = r.Header.Clone()
-			serveReq.Header.Del("If-Modified-Since")
-		}
-		http.ServeContent(w, serveReq, name, info.ModTime(), seeker)
-	})
-}
 
 // DecodeRequest wraps one opted-in route with Werks' bounded request decoder.
 // The encoded and decoded limits are independent byte ceilings. Supported
@@ -205,7 +124,18 @@ func isExcludedRequest(r *http.Request) bool {
 	return false
 }
 
-func selectFile(fsys fs.FS, name string, values []string, bypass bool) (string, fs.File, fs.FileInfo, bool) {
+// selection is an opened representation chosen for one request. The caller
+// closes file.
+type selection struct {
+	coding string
+	path   string
+	file   fs.File
+	info   fs.FileInfo
+}
+
+// selectFile opens the best available file for name that the Accept-Encoding
+// values allow. It returns false when no candidate is acceptable and present.
+func selectFile(fsys fs.FS, name string, values []string, bypass bool) (selection, bool) {
 	quality := parseAcceptEncoding(values)
 	type candidate struct {
 		coding string
@@ -247,9 +177,9 @@ func selectFile(fsys fs.FS, name string, values []string, bypass bool) (string, 
 			_ = f.Close()
 			continue
 		}
-		return c.coding, f, info, true
+		return selection{coding: c.coding, path: c.path, file: f, info: info}, true
 	}
-	return "", nil, nil, false
+	return selection{}, false
 }
 
 type encodingQuality struct {
@@ -395,19 +325,18 @@ func noTransform(values []string) bool {
 	return false
 }
 
-func anyRepresentation(fsys fs.FS, name string) bool {
-	for _, candidate := range append([]string{name}, name+".zst", name+".br", name+".gz") {
-		info, err := fs.Stat(fsys, candidate)
-		if err == nil && info.Mode().IsRegular() {
-			return true
+// anyRepresentation reports whether any candidate file exists for reps, so
+// a request that every coding rejects can receive 406 instead of 404.
+func anyRepresentation(fsys fs.FS, reps []representation) bool {
+	for _, rep := range reps {
+		for _, candidate := range []string{rep.name, rep.name + ".zst", rep.name + ".br", rep.name + ".gz"} {
+			info, err := fs.Stat(fsys, candidate)
+			if err == nil && info.Mode().IsRegular() {
+				return true
+			}
 		}
 	}
 	return false
-}
-
-func fileETag(name, coding string, info fs.FileInfo) string {
-	sum := sha256.Sum256([]byte(name + "\x00" + coding + "\x00" + strconv.FormatInt(info.Size(), 10) + "\x00" + strconv.FormatInt(info.ModTime().UnixNano(), 10)))
-	return `W/"` + hex.EncodeToString(sum[:16]) + `"`
 }
 
 func preconditionFailed(r *http.Request, etag string, modTime time.Time) bool {

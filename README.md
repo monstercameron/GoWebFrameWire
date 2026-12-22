@@ -75,7 +75,7 @@ Use [`gateway.New`](docs/api.md#host-routing) on a separate listener to host mul
 
 Use [`dependency.Do`](dependency/retry.go) only at the initiating dependency call. Its zero policy attempts the call once. Additional attempts require an explicit replay-safe operation, a deadline, a Werks retry budget and `MaxAttempts` greater than one. Use one breaker per dependency. Never stack this with retries in a client or proxy.
 
-[`compresshttp.File`](compresshttp/compresshttp.go) selects precompressed static assets. Mount `compresshttp.DecodeRequest` on routes accepting bounded gzip input. Streaming responses keep their own flush behavior.
+[`compresshttp.File`](compresshttp/compresshttp.go) selects precompressed static assets and, with `WithAlternate`, image formats by `Accept`. Mount `compresshttp.DecodeRequest` on routes accepting bounded gzip input. Streaming responses keep their own flush behavior. Wrap server-rendered pages with `compresshttp.Dynamic` to negotiate gzip, or brotli and zstd through `WithEncoder`, without holding back flushed output.
 
 ## Configuration inspection on main
 
