@@ -107,7 +107,7 @@ jobs:
 
   feed:
     name: Generated feed on two PostgreSQL instances
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # Playwright 1.57 does not support 26.04
     services:
       postgres:
         image: postgres:17
@@ -121,7 +121,7 @@ jobs:
           --health-cmd "pg_isready -U feed -d wire_feed"
           --health-interval 5s --health-timeout 5s --health-retries 15
     env:
-      GOWORK: ${{ runner.temp }}/feed-compat/go.work
+      GOWORK: ${{ github.workspace }}/.tmp/feed-compat/go.work
       GOTOOLCHAIN: go1.28rc1
       DATABASE_URL: postgres://feed:feed_ci@127.0.0.1:5432/wire_feed?sslmode=disable
       FEED_TOKEN: feed_ci_token
@@ -143,6 +143,8 @@ jobs:
         with:
           go-version: '1.27.x'
           cache: false
+      - name: Select the Wire release candidate after setup-go sets GOTOOLCHAIN to local
+        run: echo "GOTOOLCHAIN=go1.28rc1" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -172,6 +174,7 @@ jobs:
           cd "$RUNNER_TEMP/generated"
           "$RUNNER_TEMP/fw" new feed-app --template=feed
           go work use "$RUNNER_TEMP/generated/feed-app"
+          cd "$RUNNER_TEMP/generated/feed-app"
           go mod tidy
           "$RUNNER_TEMP/fw" build
           go build -o "$RUNNER_TEMP/feed-server" ./cmd/server
@@ -212,7 +215,7 @@ jobs:
           WIRE_CONSOLE_BROWSER: '1'
           GOWORK: 'off'
           GOTOOLCHAIN: go1.28rc1
-        run: go -C examples/console test -count=1 -timeout=120s -run '^TestBrowserConsole$' -v .
+        run: go -C wire/examples/console test -count=1 -timeout=120s -run '^TestBrowserConsole$' -v .
       - uses: actions/upload-artifact@v4
         with:
           name: generated-feed-version-tuple
