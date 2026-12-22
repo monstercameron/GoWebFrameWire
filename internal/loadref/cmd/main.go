@@ -4,7 +4,8 @@
 //
 // The parent starts two instance processes. Each instance is a real Wire
 // server (wire.Server with its authenticator and middleware) that serves a
-// tunnel.Bridge at /_fw/grpc-ws and an echo gRPC backend over HTTP/2 TLS.
+// tunnel.Bridge at /_fw/grpc-ws. Each instance starts an echo gRPC backend over
+// HTTP/2 TLS in a separate process, so its figures cover Wire alone.
 // The bridge is mounted by this fixture rather than through wire.WithTunnel
 // because Wire does not expose a public way to revoke tunnel sessions; the
 // fixture uses tunnel.Bridge.RevokeSession directly.
@@ -116,9 +117,16 @@ func (auth) Authenticate(_ context.Context, c identity.Credential, audience stri
 
 func main() {
 	instance := flag.Bool("instance", false, "run an instance process (internal)")
+	backend := flag.Bool("backend", false, "run an echo backend process (internal)")
 	wirePort := flag.Int("wire-port", 0, "instance tunnel listener port")
 	metricsPort := flag.Int("metrics-port", 0, "instance metrics listener port")
 	flag.Parse()
+	if *backend {
+		if err := runBackend(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *instance {
 		if err := runInstance(*wirePort, *metricsPort); err != nil {
 			log.Fatal(err)
@@ -130,8 +138,54 @@ func main() {
 	}
 }
 
-// runInstance is one Wire server process.
-func runInstance(wirePort, metricsPort int) error {
+// backendInfo is what a backend process prints on stdout once it listens.
+type backendInfo struct {
+	URL         string `json:"url"`
+	Certificate []byte `json:"certificate"`
+}
+
+type backendProcess struct {
+	backendInfo
+	cmd   *exec.Cmd
+	stdin io.Closer
+}
+
+// startBackend runs the echo service in its own process, so that the instance's
+// memory and CPU figures cover Wire alone.
+func startBackend() (*backendProcess, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(self, "-backend")
+	cmd.Stderr = os.Stderr
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	b := &backendProcess{cmd: cmd, stdin: stdin}
+	if err := json.NewDecoder(stdout).Decode(&b.backendInfo); err != nil {
+		b.stop()
+		return nil, fmt.Errorf("start backend: %w", err)
+	}
+	return b, nil
+}
+
+func (b *backendProcess) stop() {
+	_ = b.stdin.Close()
+	_ = b.cmd.Wait()
+}
+
+// runBackend serves the echo gRPC service until its parent closes stdin, which
+// also happens when the parent dies.
+func runBackend() error {
 	backend := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.ProtoMajor != 2 || r.URL.Path != method {
 			http.Error(w, "invalid gRPC request", http.StatusBadRequest)
@@ -179,17 +233,41 @@ func runInstance(wirePort, metricsPort int) error {
 		}
 		w.Header().Set("Grpc-Status", "0")
 	})
-	backendHTTP := httptest.NewUnstartedServer(backend)
-	backendHTTP.EnableHTTP2 = true
-	backendHTTP.StartTLS()
-	defer backendHTTP.Close()
+	server := httptest.NewUnstartedServer(backend)
+	server.EnableHTTP2 = true
+	// Go's HTTP/2 client keeps a write buffer per open request as large as the
+	// server's advertised frame limit, up to 512 KiB. net/http servers advertise
+	// 1 MiB by default, which costs Wire 2 GiB at 4,000 streams. grpc-go
+	// advertises 16 KiB, so the reference backend does the same.
+	server.Config.HTTP2 = &http.HTTP2Config{MaxReadFrameSize: loadref.FrameLimitBytes}
+	server.StartTLS()
+	info := backendInfo{URL: server.URL, Certificate: server.Certificate().Raw}
+	if err := json.NewEncoder(os.Stdout).Encode(info); err != nil {
+		return err
+	}
+	// Exit without waiting for open streams: the parent is gone or finished.
+	_, err := io.Copy(io.Discard, os.Stdin)
+	return err
+}
+
+// runInstance is one Wire server process.
+func runInstance(wirePort, metricsPort int) error {
+	backend, err := startBackend()
+	if err != nil {
+		return err
+	}
+	defer backend.stop()
 	roots := x509.NewCertPool()
-	roots.AddCert(backendHTTP.Certificate())
+	cert, err := x509.ParseCertificate(backend.Certificate)
+	if err != nil {
+		return err
+	}
+	roots.AddCert(cert)
 
 	queue := grpcws.NewQueueBudget(loadref.AppQueueLimitBytes)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	bridge, err := tunnel.New(tunnel.Config{
-		Routes:               map[string]string{method: backendHTTP.URL},
+		Routes:               map[string]string{method: backend.URL},
 		TLSConfig:            &tls.Config{RootCAs: roots},
 		MaxMessageBytes:      loadref.FrameLimitBytes,
 		MaxConcurrentStreams: loadref.StreamsPerConnection,
@@ -530,6 +608,8 @@ type collector struct {
 	mu               sync.Mutex
 	unary            []time.Duration
 	startup          []time.Duration
+	startupSteady    []time.Duration
+	startupReconnect []time.Duration
 	stallDur         [2][]time.Duration
 	stallAfter       [2][]time.Duration
 }
@@ -592,7 +672,6 @@ type slot struct {
 	inst    *instance
 	rs      *runState
 	stalled bool
-	phased  bool
 
 	mu       sync.Mutex
 	pending  time.Time
@@ -607,6 +686,8 @@ type slot struct {
 	// reports whether the current stream delivered a message. Only loop uses them.
 	firstTry time.Time
 	replied  bool
+	// reconnect marks an OPEN that follows a failure, such as a restart.
+	reconnect bool
 }
 
 type stallOutcome struct {
@@ -658,6 +739,7 @@ func isAdmissionReject(err error) bool {
 func (s *slot) markFailure(err error) {
 	// Downtime after a failure is measured as recovery, not as startup.
 	s.firstTry = time.Time{}
+	s.reconnect = true
 	now := time.Now()
 	s.mu.Lock()
 	if !s.pending.IsZero() {
@@ -680,6 +762,11 @@ func (s *slot) loop() {
 	defer s.rs.wg.Done()
 	defer s.stopped.Store(true)
 	rs := s.rs
+	// Spread the slots over one message interval. Wait before the first OPEN:
+	// waiting after it would count this pacing as startup latency.
+	if !sleepCtx(rs.ctx, time.Duration(rand.Int64N(int64(rs.interval)))) {
+		return
+	}
 	for rs.ctx.Err() == nil {
 		if s.kind == kindRevocable && rs.revokeAt.Load() != 0 {
 			return
@@ -761,11 +848,9 @@ func (s *slot) exchange(stream *grpcws.BidiStream[message, message]) error {
 	// The first exchange on a new stream starts at once so that startup
 	// latency measures OPEN to first response, not the pacing jitter.
 	next := time.Now()
-	if !s.phased {
-		s.phased = true
-		next = next.Add(time.Duration(rand.Int64N(int64(interval))))
-	}
-	churnAt := time.Now().Add(rs.churnEvery)
+	// Spread reopens over ±25%, so that streams opened together after a restart
+	// do not all reopen together later.
+	churnAt := time.Now().Add(rs.churnEvery*3/4 + time.Duration(rand.Int64N(int64(rs.churnEvery)/2+1)))
 	startupPending := true
 	payload := make([]byte, 1024)
 	var seq uint64
@@ -791,7 +876,8 @@ func (s *slot) exchange(stream *grpcws.BidiStream[message, message]) error {
 		now := time.Now()
 		s.lastRecv.Store(now.UnixNano())
 		s.replied = true
-		firstTry := s.firstTry
+		firstTry, reconnect := s.firstTry, s.reconnect
+		s.reconnect = false
 		s.firstTry = time.Time{}
 		if s.kind == kindRevocable {
 			continue
@@ -806,6 +892,11 @@ func (s *slot) exchange(stream *grpcws.BidiStream[message, message]) error {
 			startupPending = false
 			rs.col.mu.Lock()
 			rs.col.startup = append(rs.col.startup, now.Sub(firstTry))
+			if reconnect {
+				rs.col.startupReconnect = append(rs.col.startupReconnect, now.Sub(firstTry))
+			} else {
+				rs.col.startupSteady = append(rs.col.startupSteady, now.Sub(firstTry))
+			}
 			rs.col.mu.Unlock()
 		}
 		lat := now.Sub(time.Unix(0, got.Sent))

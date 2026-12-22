@@ -54,6 +54,12 @@ type Rechecker func(context.Context, identity.Principal, string) identity.Outcom
 // queued messages; other calls on the connection continue. Without it, an
 // admitted call stops on session revocation or expiry but not on a narrower
 // policy change.
+//
+// Routes maps full method names to HTTPS service origins. Each open call holds
+// a write buffer as large as the HTTP/2 frame limit that service advertises, up
+// to 512 KiB. A net/http service advertises 1 MiB unless its
+// HTTP2Config.MaxReadFrameSize is lower, so set 16 KiB there for many
+// long-lived calls. grpc-go services already do.
 type Config struct {
 	Routes               map[string]string
 	AllowedOrigins       []string

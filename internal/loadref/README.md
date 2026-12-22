@@ -17,17 +17,22 @@ Environment:
 ## What is measured
 
 Each instance is a `wire.Server` with an authenticator, serving a
-`tunnel.Bridge` at `/_fw/grpc-ws` and an HTTP/2 TLS echo backend. The fixture
+`tunnel.Bridge` at `/_fw/grpc-ws`. Its HTTP/2 TLS echo backend runs in a separate
+process, so memory and CPU figures cover Wire alone. It advertises 16 KiB HTTP/2
+frames, as grpc-go does; see the capacity runbook. The fixture
 mounts the bridge itself because Wire exposes no public revocation hook;
 `RevokeSession` is reached only through the bridge.
 
 Per instance the workload holds 500 WebSockets with 8 bidirectional streams
 each (4,000 streams). Each stream exchanges a 1 KiB message per second and
-reopens after 20 s so that OPEN-to-first-byte startup is sampled at full
+reopens after 15 to 25 s so that OPEN-to-first-byte startup is sampled at full
 stream count. The driver reopens a stream before the server has always released
 the old one, so the 8-stream cap refuses some OPENs. These are counted in
 `admission_rejections` and retried after 20 ms, and startup latency includes the
 retries. The same status after a stream has replied counts as a failure.
+The startup budget applies to every OPEN. `startup_steady` and
+`startup_reconnect` split the same samples, to show how much of the tail comes
+from clients reconnecting after a restart.
 Schedule, as fractions of the duration:
 
 - 0.05 to 0.40: one stalled reader per instance (sends, does not read) next

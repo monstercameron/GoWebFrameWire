@@ -71,6 +71,8 @@ type result struct {
 	Messages                        uint64                 `json:"messages"`
 	Failures                        uint64                 `json:"failures"`
 	AdmissionRejections             uint64                 `json:"admission_rejections"`
+	StartupSteady                   loadref.Latency        `json:"startup_steady"`
+	StartupReconnect                loadref.Latency        `json:"startup_reconnect"`
 	Checks                          []loadref.Check        `json:"checks"`
 	Evidence                        loadref.Evidence       `json:"evidence"`
 	UnaryHistogram                  []bucket               `json:"unary_histogram_ms"`
@@ -295,6 +297,7 @@ func run() error {
 	rs.col.mu.Lock()
 	unary := rs.col.unary
 	startup := rs.col.startup
+	startupSteady, startupReconnect := rs.col.startupSteady, rs.col.startupReconnect
 	rs.col.mu.Unlock()
 	ev := loadref.Evidence{
 		Connections:     conns,
@@ -368,6 +371,8 @@ func run() error {
 		Messages:                        rs.col.messages.Load(),
 		Failures:                        rs.col.failures.Load(),
 		AdmissionRejections:             rs.col.rejects.Load(),
+		StartupSteady:                   loadref.Summarize(startupSteady, 0),
+		StartupReconnect:                loadref.Summarize(startupReconnect, 0),
 		Checks:                          checks,
 		Evidence:                        ev,
 		UnaryHistogram:                  histogram(unary),

@@ -347,7 +347,7 @@ func memoryCheck(peaks []int64) Check {
 	for _, p := range peaks {
 		worst = max(worst, p)
 	}
-	return atMost(id, area, float64(worst), RSSLimitKiB, "KiB", "VmHWM peak, worst instance; includes in-process backend fixture")
+	return atMost(id, area, float64(worst), RSSLimitKiB, "KiB", "VmHWM peak, worst instance; the echo backend is a separate process")
 }
 
 func cpuCheck(samples []CPU) Check {
