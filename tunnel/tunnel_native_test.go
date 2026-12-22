@@ -66,6 +66,8 @@ func TestOpenAdmissionRoutesAndDelegatesOverOneConnection(t *testing.T) {
 	var dials, requests atomic.Int32
 	var gotAuth atomic.Value
 	var gotMetadata atomic.Value
+	var gotCookie atomic.Value
+	var gotUntrusted atomic.Value
 	backend := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.ProtoMajor != 2 {
 			t.Errorf("expected HTTP/2 upstream, got %s", r.Proto)
@@ -73,6 +75,8 @@ func TestOpenAdmissionRoutesAndDelegatesOverOneConnection(t *testing.T) {
 		requests.Add(1)
 		gotAuth.Store(r.Header.Get("Authorization"))
 		gotMetadata.Store(r.Header.Get("X-Request-Tag"))
+		gotCookie.Store(r.Header.Get("Cookie"))
+		gotUntrusted.Store(r.Header.Get("X-Untrusted-Key"))
 		w.Header().Set("Content-Type", "application/grpc")
 		w.Header().Add("Trailer", "Grpc-Status")
 		body, err := io.ReadAll(r.Body)
@@ -131,8 +135,15 @@ func TestOpenAdmissionRoutesAndDelegatesOverOneConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	verified := s.Wrap(handler)
+	verified := s.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Keep the browser cookie present after Wire's auth extraction so this
+		// test can assert it is stripped from the delegated service request.
+		r.Header.Set("Cookie", "session=browser-cookie")
+		handler.ServeHTTP(w, r)
+	}))
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The synthetic ingress credential is the original browser bearer; it
+		// must be replaced with the per-call service credential upstream.
 		r.Header.Set("Authorization", "Bearer ingress-credential")
 		verified.ServeHTTP(w, r)
 	}))
@@ -168,6 +179,22 @@ func TestOpenAdmissionRoutesAndDelegatesOverOneConnection(t *testing.T) {
 	if _, err := grpcws.UnaryMethod(credentialCtx, client, method, "no-forward"); err == nil {
 		t.Fatal("caller credential metadata was forwarded")
 	}
+	untrustedCtx := grpcws.WithOutgoingMetadata(callCtx, grpcws.Pairs("x-untrusted-key", "must-not-forward"))
+	if _, err := grpcws.UnaryMethod(untrustedCtx, client, method, "no-forward"); err == nil {
+		t.Fatal("untrusted metadata was forwarded")
+	}
+	for _, callerMethod := range []string{
+		"https://attacker.example/test.Service/Allowed",
+		"/test.Service/../../attacker",
+	} {
+		if _, err := grpcws.Unary(callCtx, client, callerMethod, "no-dial", grpcws.StringCodec{}, grpcws.StringCodec{}); err == nil {
+			t.Errorf("caller-selected method %q succeeded", callerMethod)
+		}
+	}
+	authorityCtx := grpcws.WithOutgoingMetadata(callCtx, grpcws.Pairs(":authority", "attacker.example"))
+	if _, err := grpcws.UnaryMethod(authorityCtx, client, method, "no-dial"); err == nil {
+		t.Fatal("caller-selected :authority was forwarded")
+	}
 	if got := dials.Load(); got != 0 {
 		t.Fatalf("rejected calls opened %d backend connections", got)
 	}
@@ -180,6 +207,12 @@ func TestOpenAdmissionRoutesAndDelegatesOverOneConnection(t *testing.T) {
 	}
 	if md := gotMetadata.Load(); md != "tag-1" {
 		t.Fatalf("upstream x-request-tag got %v, want tag-1", md)
+	}
+	if cookie := gotCookie.Load(); cookie != "" {
+		t.Fatalf("upstream Cookie got %v, want absent", cookie)
+	}
+	if md := gotUntrusted.Load(); md != "" {
+		t.Fatalf("upstream x-untrusted-key got %v, want absent", md)
 	}
 
 	if got := requests.Load(); got != 1 {
