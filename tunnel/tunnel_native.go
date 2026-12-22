@@ -78,7 +78,27 @@ type grantKey struct {
 	revision uint64
 }
 
-type cancelRegistration struct{ cancel context.CancelFunc }
+type cancelRegistration struct {
+	mu        sync.Mutex
+	active    bool
+	terminate func()
+}
+
+func (r *cancelRegistration) stop() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.active {
+		return
+	}
+	r.active = false
+	r.terminate()
+}
+
+func (r *cancelRegistration) close() {
+	r.mu.Lock()
+	r.active = false
+	r.mu.Unlock()
+}
 
 type connectionKey struct{}
 
@@ -272,11 +292,22 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "subprotocol required", 400)
 		return
 	}
-	ctx, deadlineCancel := context.WithDeadline(r.Context(), p.ExpiresAt)
+	sessionCtx, deadlineCancel := context.WithDeadline(r.Context(), p.ExpiresAt)
 	defer deadlineCancel()
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(sessionCtx)
 	defer cancel()
-	registration := &cancelRegistration{cancel: cancel}
+	controller := http.NewResponseController(w)
+	registration := &cancelRegistration{active: true, terminate: func() {
+		cancel()
+		_ = r.Body.Close()
+		_ = controller.SetReadDeadline(time.Now())
+		_ = controller.SetWriteDeadline(time.Now())
+	}}
+	stopExpiry := context.AfterFunc(sessionCtx, registration.stop)
+	defer func() {
+		stopExpiry()
+		registration.close()
+	}()
 	b.mu.Lock()
 	if _, revoked := b.revoked[key]; revoked {
 		b.mu.Unlock()
@@ -316,17 +347,23 @@ func (b *Bridge) RevokeSession(grantID string, revision uint64) {
 	key := grantKey{id: grantID, revision: revision}
 	b.mu.Lock()
 	b.revoked[key] = struct{}{}
-	sockets := b.sockets[key]
-	cancels := b.cancels[key]
+	sockets := make([]*trackedConn, 0, len(b.sockets[key]))
+	for conn := range b.sockets[key] {
+		sockets = append(sockets, conn)
+	}
+	cancels := make([]*cancelRegistration, 0, len(b.cancels[key]))
+	for registration := range b.cancels[key] {
+		cancels = append(cancels, registration)
+	}
 	delete(b.sockets, key)
 	if b.inflight[key] == 0 {
 		delete(b.revoked, key)
 	}
 	b.mu.Unlock()
-	for registration := range cancels {
-		registration.cancel()
+	for _, registration := range cancels {
+		registration.stop()
 	}
-	for conn := range sockets {
+	for _, conn := range sockets {
 		_ = conn.Close()
 	}
 }
