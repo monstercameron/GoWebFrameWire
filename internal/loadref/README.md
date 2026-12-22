@@ -45,6 +45,13 @@ Schedule, as fractions of the duration:
 - After the window: clients close, and the instances are polled until
   goroutines return to their post-start baseline and the queue is empty.
 
+A call that never answers must end within the 2 s RPC deadline. When the run is
+longer than 260 s, each instance also carries one quiet stream, one stream that
+sends every 5 s, and one socket whose only call has finished while its client
+keeps pinging. They run beside the workload and must end by 60 s, stay open, and
+close by 120 s. A shorter run reports both idle rows as `missing`. The tunnel is
+configured slightly inside each budget (1.9 s, 55 s and 115 s).
+
 A frame probe on a separate connection sends a payload at the 16 KiB limit
 and one byte over it, and records whether the tunnel or the service rejected it.
 
@@ -81,7 +88,7 @@ full-reference mode:
   behavior without this load.
 - Per-stream and per-socket queue high-water marks. The public `QueueBudget`
   exports only the app-wide peak and rejection count.
-- RPC deadline, idle timeouts, revocation lease and fallback refresh, outbox
+- Revocation lease and fallback refresh, outbox
   retention, job lease, retry and replay, old-build grace, and render
   admission and latency: no scenario exercises them.
 

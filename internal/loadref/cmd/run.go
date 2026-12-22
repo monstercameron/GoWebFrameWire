@@ -167,6 +167,27 @@ func run() error {
 		frames = append(frames, frameProbe(ctx, in.name, in.wsURL(proxyPort, false), origin))
 	}
 
+	deadlines := make([]loadref.DeadlineProbe, 0, len(instances))
+	for _, in := range instances {
+		deadlines = append(deadlines, deadlineProbe(ctx, in.name, in.wsURL(proxyPort, false), origin))
+	}
+	// The first restart comes halfway through the run. Skip the idle probe when
+	// that would cut it off; the evaluation then reports both rows as missing.
+	var idles []loadref.IdleProbe
+	idleDone := make(chan struct{})
+	if duration/2 > idleProbeTime {
+		idles = make([]loadref.IdleProbe, len(instances))
+	}
+	go func() {
+		defer close(idleDone)
+		var wg sync.WaitGroup
+		for i := range idles {
+			in := instances[i]
+			wg.Go(func() { idles[i] = idleProbe(ctx, in.name, in.wsURL(proxyPort, false), origin) })
+		}
+		wg.Wait()
+	}()
+
 	var revocable []*slot
 	for _, in := range instances {
 		for c := 0; c < connections; c++ {
@@ -279,6 +300,8 @@ func run() error {
 		revPtr = &r
 	}
 
+	<-idleDone
+
 	// Clients close; the instances must return to baseline and release queues.
 	cancel()
 	for _, s := range rs.slots {
@@ -303,6 +326,8 @@ func run() error {
 		Connections:     conns,
 		Streams:         streams,
 		Frame:           frames,
+		Deadlines:       deadlines,
+		Idle:            idles,
 		Unary:           loadref.Summarize(unary, rs.col.failures.Load()),
 		Startup:         loadref.Summarize(startup, rs.col.rejects.Load()),
 		Revocation:      revPtr,
@@ -353,7 +378,7 @@ func run() error {
 	}
 	pass := loadref.Passed(checks)
 	res := result{
-		Schema:                          "wire-loadref/v3",
+		Schema:                          "wire-loadref/v4",
 		Started:                         started.UTC().Format(time.RFC3339Nano),
 		Ended:                           time.Now().UTC().Format(time.RFC3339Nano),
 		DurationPlanned:                 duration.String(),
@@ -391,8 +416,6 @@ func run() error {
 func deferredMissing() []loadref.Missing {
 	return []loadref.Missing{
 		{ID: "queue_per_stream_socket", Area: "queued data per stream and per socket", Reason: "the public Werks QueueBudget reports only the app-wide peak and rejections; per-stream and per-socket high-water marks are not exported"},
-		{ID: "rpc_deadline", Area: "RPC deadline", Reason: "no blocked-read deadline scenario; the run uses bidirectional exchanges and no server-side deadline case"},
-		{ID: "idle_timeouts", Area: "per-stream and per-socket idle timeouts", Reason: "not exercised: every stream stays active, and no quiet-stream or idle-socket case runs"},
 		{ID: "revocation_lease", Area: "revocation lease and fallback refresh", Reason: "the fixture has no authority lease; revocation is driven by RevokeSession with notifications intact, so lease expiry is untested"},
 		{ID: "outbox_retention", Area: "outbox retention", Reason: "the fixture has no outbox or PostgreSQL authority"},
 		{ID: "job_lease", Area: "job lease", Reason: "the fixture has no job workers"},
@@ -628,6 +651,10 @@ func (rs *runState) restart(self string, in *instance, client *http.Client) (*re
 	rec.sig = sig
 	rec.ev.ReadyMS = ms(rec.ready.Sub(sig))
 	in.available.Store(true)
+	// A client notices the lost socket at its next message. Until then it is not
+	// pending, and once restarting is false it would reopen as routine churn and
+	// never count as affected. Give each one a full interval first.
+	sleepCtx(rs.ctx, rs.interval+rs.interval/4)
 	// Affected clients must resume before the restart counts as complete.
 	resumeDeadline := time.Now().Add(90 * time.Second)
 	for rs.pendingFor(in) > 0 && time.Now().Before(resumeDeadline) {

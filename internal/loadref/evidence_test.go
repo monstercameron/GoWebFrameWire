@@ -11,6 +11,8 @@ func passingEvidence() Evidence {
 		Connections:     []int{500, 500},
 		Streams:         []int{4000, 4000},
 		Frame:           []FrameProbe{{Instance: "a", AcceptedAtLimit: true, RejectedAbove: true, RejectedBy: "tunnel"}, {Instance: "b", AcceptedAtLimit: true, RejectedAbove: true, RejectedBy: "tunnel"}},
+		Deadlines:       []DeadlineProbe{{Instance: "a", EndedMS: 1905, DeadlineExceeded: true}, {Instance: "b", EndedMS: 1910, DeadlineExceeded: true}},
+		Idle:            []IdleProbe{{Instance: "a", StreamClosed: true, StreamClosedMS: 55010, SocketClosed: true, SocketClosedMS: 115010, ActiveKept: true}},
 		Unary:           Latency{Count: 10, P50MS: 3, P95MS: 20, P99MS: 40},
 		Startup:         Latency{Count: 10, P50MS: 5, P95MS: 30, P99MS: 60},
 		CPU:             []CPU{{Instance: "a", WindowKind: "whole-run", Percent: 40, MaxBurst60sPct: 50}, {Instance: "b", WindowKind: "whole-run", Percent: 41, MaxBurst60sPct: 52}},
