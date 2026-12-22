@@ -14,10 +14,17 @@ async function main() {
   const pin = process.env.WIRE_TEST_SPKI;
   const args = ["--enable-features=WebSocketOverHttp2"];
   if (pin) args.push("--ignore-certificate-errors-spki-list=" + pin);
+  if (process.env.WIRE_PROBE_CHROME_ARGS) args.push(...process.env.WIRE_PROBE_CHROME_ARGS.split(" "));
+  // Chromium on Linux keeps its certificate store under $HOME. A shared store
+  // changes when other browsers run, which closes HTTP/2 sessions with
+  // ERR_CERT_VERIFIER_CHANGED. A per-run HOME isolates this browser.
+  const env = { ...process.env };
+  if (process.env.WIRE_PROBE_HOME) env.HOME = process.env.WIRE_PROBE_HOME;
   const browser = await chromium.launch({
     executablePath,
     headless: true,
     args,
+    env,
   });
   try {
     const context = await browser.newContext({ ignoreHTTPSErrors: !pin });
@@ -30,7 +37,12 @@ async function main() {
       }
       socket.on("socketerror", (error) => console.log(`BROWSER socketerror=${error}`));
     });
-    await page.goto(new URL("/", url).href);
+    const target = new URL("/", url);
+    target.hash = process.env.WIRE_PROBE_HASH || "";
+    // Chromium reloads its certificate verifier shortly after launch. Sessions
+    // opened before that reload are closed, so give the reload time to finish.
+    await new Promise((resolve) => setTimeout(resolve, Number(process.env.WIRE_PROBE_SETTLE_MS || 0)));
+    await page.goto(target.href);
     let result;
     if (wasmPath) {
       const goroot = execFileSync("go", ["env", "GOROOT"], { encoding: "utf8" }).trim();
@@ -43,7 +55,7 @@ async function main() {
         const { instance } = await WebAssembly.instantiate(bytes, go.importObject);
         void go.run(instance);
       }, wasmBase64);
-      await page.waitForFunction(() => document.documentElement.dataset.outcome === "ok" || document.documentElement.dataset.outcome === "error", null, { timeout: 12000 });
+      await page.waitForFunction(() => document.documentElement.dataset.outcome === "ok" || document.documentElement.dataset.outcome === "error", null, { timeout: Number(process.env.WIRE_PROBE_TIMEOUT_MS || 12000) });
       result = await page.evaluate(() => ({
         outcome: document.documentElement.dataset.outcome,
         response: document.documentElement.dataset.result,

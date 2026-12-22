@@ -8,6 +8,7 @@
 - Log method, path, protocol, bytes and content encoding for each request. The path is new in the log and never includes the query. Panic records now carry the panic type and stack, but not the value. Add `WithAccessLog`, `WithPanicHandler` and `DroppedLogs`.
 - Keep HTTP/2 Extended CONNECT tunnels and sockets open until their session expires. Before, the host server's `ReadTimeout` or `WriteTimeout` cut them off.
 - Add content ETags, file options, `Accept` negotiation and dynamic compression to `compresshttp`.
+- Add `Server.RevokeSession`, which closes tunnels opened through `WithTunnel` for one grant revision.
 - Add `tunnel.Config.Recheck` to check authorization again when a response is delivered.
 
 ## 0.3.0
