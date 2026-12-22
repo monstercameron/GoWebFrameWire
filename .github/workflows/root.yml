@@ -81,8 +81,8 @@ jobs:
         env:
           GOWORK: 'off'
           GOTOOLCHAIN: go1.28rc1
-          WIRE_POSTGRES_DSN: postgres://wire:wire_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/wire_test?sslmode=disable
-          WIRE_MYSQL_DSN: wire:wire_ci@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/wire_test
+          WIRE_POSTGRES_DSN: postgres://wire:wire_ci@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/wire_test?sslmode=disable
+          WIRE_MYSQL_DSN: wire:wire_ci@tcp(127.0.0.1:${{ job.services.mysql.ports['3306'] }})/wire_test
           WIRE_TEST_MIGRATIONS: '1'
           WIRE_TEST_RESTORE: '1'
         run: |
@@ -211,4 +211,191 @@ jobs:
           path: |
             ${{ runner.temp }}/wire-toolchain.txt
             ${{ runner.temp }}/wire-pressure-ci.json
+          if-no-files-found: error
+
+  exact-compatibility:
+    name: Exact refs with Widgets ${{ matrix.widgets_ref }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        widgets_ref: [v0.15.3, main]
+    env:
+      GOWORK: ${{ github.workspace }}/.tmp/exact-compat/go.work
+      GOTOOLCHAIN: go1.28rc1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: wire
+      - uses: actions/checkout@v7
+        with:
+          repository: monstercameron/GoWebFrameWerks
+          ref: v1.18.0
+          path: werks
+      - uses: actions/checkout@v7
+        with:
+          repository: monstercameron/GoWebFrameWidgets
+          ref: ${{ matrix.widgets_ref }}
+          path: widgets
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - name: Select the Wire release candidate after setup-go sets GOTOOLCHAIN to local
+        run: echo "GOTOOLCHAIN=go1.28rc1" >> "$GITHUB_ENV"
+      - name: Create workspace and record exact version tuple
+        shell: bash
+        run: |
+          mkdir -p "$(dirname "$GOWORK")"
+          go work init "$GITHUB_WORKSPACE/wire" "$GITHUB_WORKSPACE/werks" "$GITHUB_WORKSPACE/widgets"
+          go work use -r "$GITHUB_WORKSPACE/wire"
+          go work use -r "$GITHUB_WORKSPACE/werks"
+          go work use -r "$GITHUB_WORKSPACE/widgets"
+          {
+            echo "Go: $(go version)"
+            for project in wire werks widgets; do
+              echo "$project: $(git -C "$GITHUB_WORKSPACE/$project" rev-parse HEAD)"
+              git -C "$GITHUB_WORKSPACE/$project" describe --tags --always --dirty
+            done
+            go work edit -json
+            go list -m all
+          } | tee "$RUNNER_TEMP/exact-version-tuple.txt"
+          resolved="$(go list -m -f '{{if eq .Path "github.com/monstercameron/GoWebFrameWerks"}}{{.Dir}}{{end}}' all | grep .)"
+          test "$resolved" = "$GITHUB_WORKSPACE/werks"
+          resolved="$(go list -m -f '{{if eq .Path "github.com/monstercameron/GoWebFrameWidgets"}}{{.Dir}}{{end}}' all | grep .)"
+          test "$resolved" = "$GITHUB_WORKSPACE/widgets"
+      - name: Test Wire modules and site against exact refs
+        shell: bash
+        run: |
+          go -C wire run ./internal/check/cmd modules > "$RUNNER_TEMP/wire-modules.tsv"
+          while IFS=$'\t' read -r dir module_path go_version; do
+            [[ "$dir" == site || "$dir" == site/* ]] && continue
+            echo "Checking $module_path at $dir"
+            go -C "wire/$dir" vet ./...
+            go -C "wire/$dir" build ./...
+            go -C "wire/$dir" test -count=1 ./...
+          done < "$RUNNER_TEMP/wire-modules.tsv"
+          go -C wire/site test -tags production -count=1 ./...
+          go -C wire/site build -tags production ./...
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exact-version-tuple-${{ matrix.widgets_ref }}
+          path: ${{ runner.temp }}/exact-version-tuple.txt
+          if-no-files-found: error
+
+  feed-acceptance:
+    name: Generated feed A and B against PostgreSQL
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: wire_feed
+          POSTGRES_USER: feed
+          POSTGRES_PASSWORD: feed_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U feed -d wire_feed"
+          --health-interval 5s --health-timeout 5s --health-retries 15
+    env:
+      GOWORK: ${{ github.workspace }}/.tmp/feed-compat/go.work
+      GOTOOLCHAIN: go1.28rc1
+      DATABASE_URL: postgres://feed:feed_ci@127.0.0.1:5432/wire_feed?sslmode=disable
+      FEED_TOKEN: feed_ci_token
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: wire
+      - uses: actions/checkout@v7
+        with:
+          repository: monstercameron/GoWebFrameWerks
+          ref: wire-feed-v2compat
+          path: werks
+      - uses: actions/checkout@v7
+        with:
+          repository: monstercameron/GoWebFrameWidgets
+          ref: v0.15.3
+          path: widgets
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - name: Select the Wire release candidate after setup-go sets GOTOOLCHAIN to local
+        run: echo "GOTOOLCHAIN=go1.28rc1" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install PostgreSQL client and Playwright Chromium
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl ca-certificates
+          sudo install -d /usr/share/postgresql-common/pgdg
+          curl --fail --silent --show-error https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo tee /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc >/dev/null
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-17
+          npm install --prefix "$RUNNER_TEMP/feed-browser" playwright@1.57.0
+          "$RUNNER_TEMP/feed-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Generate and build the feed app
+        shell: bash
+        run: |
+          mkdir -p "$(dirname "$GOWORK")"
+          go work init "$GITHUB_WORKSPACE/wire" "$GITHUB_WORKSPACE/werks" "$GITHUB_WORKSPACE/widgets"
+          go work use -r "$GITHUB_WORKSPACE/wire"
+          go work use -r "$GITHUB_WORKSPACE/werks"
+          go work use -r "$GITHUB_WORKSPACE/widgets"
+          go -C werks/cmd/fw build -o "$RUNNER_TEMP/fw" .
+          mkdir -p "$RUNNER_TEMP/generated"
+          cd "$RUNNER_TEMP/generated"
+          "$RUNNER_TEMP/fw" new feed-app --template=feed
+          go work use "$RUNNER_TEMP/generated/feed-app"
+          cd "$RUNNER_TEMP/generated/feed-app"
+          go mod tidy
+          "$RUNNER_TEMP/fw" build
+          go build -o "$RUNNER_TEMP/feed-server" ./cmd/server
+          {
+            echo "Go: $(go version)"
+            for project in wire werks widgets; do
+              echo "$project: $(git -C "$GITHUB_WORKSPACE/$project" rev-parse HEAD)"
+            done
+            go -C "$RUNNER_TEMP/generated/feed-app" list -m all
+          } | tee "$RUNNER_TEMP/feed-version-tuple.txt"
+      - name: Exercise authorized native clients across both instances
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/generated/feed-app"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/001_feed.sql
+          ADDR=127.0.0.1:18081 "$RUNNER_TEMP/feed-server" >"$RUNNER_TEMP/feed-a.log" 2>&1 & a=$!
+          ADDR=127.0.0.1:18082 "$RUNNER_TEMP/feed-server" >"$RUNNER_TEMP/feed-b.log" 2>&1 & b=$!
+          trap 'kill "$a" "$b" 2>/dev/null || true; wait "$a" "$b" 2>/dev/null || true' EXIT
+          for url in http://127.0.0.1:18081/healthz http://127.0.0.1:18082/healthz; do
+            for attempt in {1..30}; do
+              if curl --fail --silent "$url" >/dev/null; then break; fi
+              sleep 1
+            done
+          done
+          status="$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18081/)"
+          test "$status" = 401
+          curl --fail --silent -c "$RUNNER_TEMP/a.cookies" -d "token=$FEED_TOKEN" -X POST http://127.0.0.1:18081/_feed/session
+          curl --fail --silent -c "$RUNNER_TEMP/b.cookies" -d "token=$FEED_TOKEN" -X POST http://127.0.0.1:18082/_feed/session
+          curl --fail --silent -b "$RUNNER_TEMP/a.cookies" -H 'content-type: application/json' -d '{"body":"native post on A"}' http://127.0.0.1:18081/_fw/rpc/feed.publish
+          curl --fail --silent -b "$RUNNER_TEMP/b.cookies" -H 'content-type: application/json' -d '{}' http://127.0.0.1:18082/_fw/rpc/feed.list | tee "$RUNNER_TEMP/feed-list.json"
+          grep -q 'native post on A' "$RUNNER_TEMP/feed-list.json"
+          PLAYWRIGHT_MODULE="$RUNNER_TEMP/feed-browser/node_modules/playwright" node "$GITHUB_WORKSPACE/wire/interop/feed/browser_smoke.cjs" http://127.0.0.1:18081 http://127.0.0.1:18082
+          go -C "$RUNNER_TEMP/generated/feed-app" list -m all >> "$RUNNER_TEMP/feed-version-tuple.txt"
+      - name: Verify cancelled stream in the console browser fixture
+        env:
+          PLAYWRIGHT_MODULE: ${{ runner.temp }}/feed-browser/node_modules/playwright
+          WIRE_CONSOLE_BROWSER: '1'
+          GOWORK: 'off'
+          GOTOOLCHAIN: go1.28rc1
+        run: go -C wire/examples/console test -count=1 -timeout=120s -run '^TestBrowserConsole$' -v .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generated-feed-version-tuple
+          path: ${{ runner.temp }}/feed-version-tuple.txt
           if-no-files-found: error
