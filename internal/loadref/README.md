@@ -77,6 +77,8 @@ full-reference mode:
 - PostgreSQL recovery after a 30 s interruption. The fixture has no PostgreSQL
   authority. A SQL driver would enter the root `go.mod`, which this package must
   not do, and a `psql` subprocess would not exercise Wire.
+  `TestTwoInstancesRecoverFromDatabaseOutage` in `providers/sql` covers the
+  behavior without this load.
 - Per-stream and per-socket queue high-water marks. The public `QueueBudget`
   exports only the app-wide peak and rejection count.
 - RPC deadline, idle timeouts, revocation lease and fallback refresh, outbox
