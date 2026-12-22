@@ -64,7 +64,10 @@ how to measure; values are targets until a run proves otherwise.
 The queue limits compose: `stream queue × streams per socket ≤ socket queue`,
 and `socket queue × connections ≤ app queue`. Here 16 KiB × 8 = 128 KiB, and
 128 KiB × 500 = 62.5 MiB ≤ 64 MiB. This is a queued-payload ceiling, not an
-RSS estimate. Measure socket, TLS, Go object, database-pool and runtime
+RSS estimate. As with the tunnel frame, the 5-byte gRPC header is additional.
+Werks counts that header against its queue limits, so configure
+`MaxStreamQueueBytes` as 16 KiB + 5 and `MaxSocketQueueBytes` as 128 KiB + 40;
+500 sockets then need 62.52 MiB, still below the app cap. Measure socket, TLS, Go object, database-pool and runtime
 overhead inside the separate 2 GiB RSS ceiling. A queue setting that fits the
 arithmetic can still fail the RSS test.
 
@@ -104,6 +107,29 @@ observed 2.638 ms from revoke start to denial of the protected frame;
 observed 4.215 ms. These are functional test samples, not a latency
 distribution or proof of the five-second worst-case fleet target.
 
+`TestTwoInstancesRecoverFromDatabaseOutage` in
+`providers/sql/examples/feedcommit` exercises the recovery row with two
+in-process instances and real PostgreSQL behind a TCP proxy that drops every
+connection. The outage starts with a commit whose acknowledgement is lost, and
+a grant is revoked while it lasts. It checks readiness, event cursors, cache
+trust, revoked delivery and duplicate effects. CI uses a two-second outage; set
+`WIRE_OUTAGE=30s` for the length in the table. On 2026-12-21, three local
+30-second runs recovered in 1.004 to 1.013 s on PostgreSQL 17.12, on a
+contended developer machine. The instances were otherwise idle and shared one
+process, and PostgreSQL itself kept running, so this is not reference evidence
+and the row stays an unmeasured target.
+
+`TestWorkerLossAtJobLease` in `providers/sql/pgjob` exercises the job lease row
+with real PostgreSQL and a separate worker process that renews at a third of
+the lease. The process is killed before its effect, killed between effect and
+acknowledgement, or suspended until another worker owns the job and then
+resumed. CI uses a three-second lease; set `WIRE_JOB_LEASE=30s` for the length
+in the table. `TestRenderEnvelopeSaturation` and `TestRenderEnvelopeLatency` in
+`render` run one server at the render admission limits. Werks follows a local
+redirect during SSR and admits its target, so only a redirect that leaves the
+site takes no render slot. These tests ran on a contended developer machine, not
+the reference, so all three rows stay unmeasured targets.
+
 ## Results record
 
 For each run, attach: exact version tuple and artifact digests; workload
@@ -111,3 +137,21 @@ generator and seed; offered load; timestamps; raw latency histogram; CPU, RSS,
 heap and queue high-water samples; errors and status counts; revocation and
 shutdown timelines; and recovery duration. Until that record exists, all
 numerical performance values above remain **unmeasured targets**.
+
+`internal/loadref/cmd` and `.github/workflows/reference-budgets.yml` add a
+Linux two-process tunnel workload and archive per-process `/proc` RSS and CPU
+time, Go goroutines, shared queue usage, message latency and errors. The
+workflow's pull-request mode is a short smoke at eight connections per
+instance. Its full mode requests 500 connections and eight streams per
+connection. This fixture is still incomplete: it does not test the frame
+boundary, measure the documented unary or OPEN-to-first-byte distributions,
+calculate the five-minute CPU percentage, perform a rolling restart, or
+interrupt PostgreSQL. A full-mode result therefore fails with those evidence
+items marked missing; it cannot qualify #11 or #63 by itself.
+
+GitHub-hosted Ubuntu jobs have a six-hour maximum. The scheduled job is capped
+at 5h45m to leave room for setup and artifact upload. The required continuous
+24-hour run cannot execute on that hosted runner and remains pending a
+long-running Linux runner. The hosted machine is also not the proposed
+`c7i.2xlarge`; its exact CPU and memory are recorded per run as a replacement
+environment and do not change any proposed budget.

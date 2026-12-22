@@ -2,7 +2,8 @@
 
 **Review date:** 2026-12-20  
 **Reviewed source:** `b67667ede5df0ba6d4752660584250772e8cf728`  
-**Decision:** HOLD both gates. The local evidence below is reproducible, but required predecessors remain open and C11's full production bridge acceptance is not covered by the available fixtures.
+**Current decision:** A08 PASS on 2026-12-21, see [the update](#update-2026-12-21-a08). C11 PASS on 2026-12-21, see [the update](#update-2026-12-21-c11).  
+**Decision on the review date:** HOLD both gates. The local evidence below is reproducible, but required predecessors remain open and C11's full production bridge acceptance is not covered by the available fixtures.
 
 ## A08 — architecture and reproducible build baseline
 
@@ -95,3 +96,60 @@ service. The two-hop Wasm fixture is supporting evidence only.
 Do not mark either gate ready to close. The verified local build and browser
 results are bounded to the recorded artifacts and fixture paths. No passing
 claim is made for unresolved predecessors or unexercised production behavior.
+
+## Update 2026-12-21: A08
+
+**Result: PASS.** Reviewed at `973cad6` on `release/v0.4.0` with Go 1.28rc1 on linux/arm64. All seven A predecessors (#7–#13) are met.
+
+| Predecessor | Evidence |
+| --- | --- |
+| #7, #8, #9, #12, #13 | Closed with evidence before this review |
+| #10 A04 | Closed by #174. [`trust-boundaries.md`](../trust-boundaries.md) names the test behind each fail-closed scenario |
+| #11 A05 | [`budgets.md`](../budgets.md) sets the hardware, limits, units, measurement method and soak length before testing. `TestReferenceValidate` rejects 15 inconsistent settings, including a retry window longer than its replay record and propagation longer than the shutdown budget |
+
+- **Reproducible build:** two clean builds of `interop/native` with `-trimpath -buildvcs=false` produced the same SHA-256, `6025a0545ff8528cec1cd0d57f6b0907db18733f5f0a64efac946b2c4acdbdee`. This repeats on one machine and toolchain. It is not a cross-platform claim.
+- **Minimum app:** the root module depends only on the standard library and Werks. Drivers, gRPC, S3 and MCP stay in nested modules.
+
+A05 asked for budgets to be set before testing, so passing it does not claim that any target has been measured. Measurement belongs to #63.
+
+### Open upstream work and its owner here
+
+| Upstream | Consuming issue |
+| --- | --- |
+| Werks [#95](https://github.com/monstercameron/GoWebFrameWerks/issues/95), generated feed | #60, then #61, #65 and #66 |
+| Werks [#96](https://github.com/monstercameron/GoWebFrameWerks/issues/96), exact-version release checks | #62 |
+| Werks [PR #152](https://github.com/monstercameron/GoWebFrameWerks/pull/152), deferred replay responses | #79 |
+
+### Risks carried forward
+
+- Go 1.28 is a release candidate. #67 requires a stable toolchain and a rerun of the evidence.
+- Every performance value in `budgets.md` is an unmeasured target until #63 runs on the reference hardware.
+
+## Update 2026-12-21: C11
+
+**Decision: PASS.** All ten predecessors, #28 to #37, are closed as completed. The gap that held this gate, browser calls through the production `tunnel.Bridge`, is now covered by [`TestBridgeBrowser`](../../interop/ingress/bridge_browser_test.go).
+
+The path is a Wasm client in Chromium, the reference ingress, Wire's bridge and an independent grpc-go service over TLS HTTP/2. A native grpc-go client makes the same calls, and the results are compared.
+
+| Acceptance | Evidence |
+| --- | --- |
+| Four method modes, trailers and non-OK details | `bridge-run` compares browser and native results |
+| Metadata | `metadata` and `metadata-refused` |
+| Early data | `early-data`: the first bidi reply arrives before the browser closes its send side |
+| Permissions | `permissions`: refused calls open no backend connection |
+| Two CONNECT hops | Every upgrade on both hops must be an HTTP/2 Extended CONNECT |
+| HTTP/1-only success fails | `http1-fallback-fails` |
+| Slow-client isolation | `slow-reader`: a call completes beside an unread 4 MiB stream |
+| Backend restart, no duplicate effect | `restart`: the held call runs once, and the next call succeeds |
+| Revocation during a stream | `revoke-open-stream` |
+| No leaked worker | The goroutine count returns to its baseline |
+
+Run on Linux/arm64 with Go 1.28rc1, Node v22.24.0 and Playwright Chromium build 1217: `go test -race -count=3` passed in 173.5 s, from a clean clone. The module pins Wire commit `973cad6` and Werks v1.18.0 with no local replacement.
+
+Risks carried forward:
+
+- CI compiles this matrix but does not run it yet. Until the `passkeys-browser` job runs it, rerun it locally before a release.
+- The ingress is the reference one in this repository. A different proxy needs its own run.
+- The stalled stream fits within the bridge's buffers. `TestRoutedTunnelQueueBudgetsKeepFastCallsMoving` covers exhausting them natively, not in the browser.
+- Werks' typed client does not expose response headers, or trailers on a successful unary call, so those two are not compared.
+- Load and long soaks remain in #63.

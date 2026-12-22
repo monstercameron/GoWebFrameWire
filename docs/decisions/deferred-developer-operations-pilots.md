@@ -9,11 +9,21 @@ These are H-track research items in the delivery plan. The checks below establis
 
 ## #79 — Recorded failures to regression tests
 
-**Decision: Go for a Werks-owned follow-up; no Wire integration in this change.** Werks issue [#85](https://github.com/monstercameron/GoWebFrameWerks/issues/85) is closed. Its maintainer reports that v1.11.0 added app binding, executable outcome assertions and incomplete-scaffold reporting, and v1.13.0 added typed query/task mocks and consumer-module DOM-hash pass/fail coverage. Typed action mocks remain unsupported and are reported as such. This removes the original missing-app-binding blocker.
+**Decision (2026-12-21): Go, owned by Werks. Hold #79 open until two Werks changes land.** Wire adds no API or dependency.
 
-Wire has an adjacent deterministic late-result regression suite: `examples/draftreview` tests late and stale suggestion rejection, newer human edits, cancellation and superseded runs. `go test -count=1 ./examples/draftreview` passed. Werks PR [#152](https://github.com/monstercameron/GoWebFrameWerks/pull/152) adds a project-scoped replay fixture for a late suggestion, deferred typed query resolution in `fw_replay_to_test`, and a generated consumer test. Its test first fails when the stale assistant result overwrites a newer human edit, then passes when a revision guard is enabled. The fixture contains no production credentials or private form values and is copied into a temporary project before generation. Local `GOWORK=off go vet ./...` and `GOWORK=off go test -count=1 ./...` passed in Werks `cmd/fw`; Werks CI has not yet reported checks for the rebased PR head. This is a synthetic Werks app fixture for the same late-result invariant, not a generated test of Wire's `examples/draftreview` package. The experiment remains owned by Werks `fw`/`testkit`; Wire adds no API or dependency. The go decision stands, with integration evidence pending PR #152 CI and review.
+Checked on Go 1.28rc1 linux/arm64 with synthetic data only:
 
-**Compatibility cost:** no Wire dependency or public API is justified. The generator, app factory and typed mocks belong to Werks `fw`/`testkit`; a Wire adapter would couple Wire to development-only recorder formats and would not supply the missing causal evidence.
+| Criterion | Result |
+| --- | --- |
+| A recorded late update generates a test that fails on the faulty version and passes after the fix | **Not in Werks v1.19.0.** Its `fw_replay_to_test` emits every `rpc_response` as an immediate mock, so the recorded late order is lost. **Proven on Werks PR [#152](https://github.com/monstercameron/GoWebFrameWerks/pull/152)**, merged locally onto v1.19.0 (`c1c04f7`): `TestRecordedLateSuggestionFailsThenPassesAfterFix` and the rest of the `mcpserver` package pass. The PR is open. |
+| Missing evidence is flagged and never passes | **Partly.** Without an `appFactory` the generated test calls `t.Skip`. With an `appFactory` and no recorded outcome, the header says `INCOMPLETE SCAFFOLD` but the test still runs and passes. `newEnv` in `tools_testgen.go` checks only for a missing factory. PR #152 does not change this. |
+| Development tools stay out of production | **Pass.** `go list -deps ./examples/draftreview` lists no `replay`, `testkit`, `cmd/fw` or `mcp` package. |
+
+The PR #152 fixture is a synthetic Werks app with the same late-result invariant. It is not a generated test of Wire's `examples/draftreview`, which has no Werks app factory with test IDs to bind. That package keeps its hand-written suite for late, stale, cancelled and superseded suggestions.
+
+**To close:** merge Werks #152, skip a generated test that has no recorded outcome, release Werks, then repeat this check on the released version.
+
+**Compatibility cost:** the generator, app factory and typed mocks belong to Werks `fw` and `testkit`. A Wire adapter would couple Wire to a development-only recorder format.
 
 ## #80 — Reviewable scaffolds and type-aware fixes
 

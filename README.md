@@ -19,10 +19,10 @@ Use Go 1.28rc1 or a compatible newer toolchain. Inside a Go module, run
 go get github.com/monstercameron/GoWebFrameWire/wire
 ```
 
-Import `"github.com/monstercameron/GoWebFrameWire/wire"`; the package name is `wire`. The repository root holds only the module definition and documentation, and every package lives in its own directory. Pin the current release with `@v0.3.0`:
+Import `"github.com/monstercameron/GoWebFrameWire/wire"`; the package name is `wire`. The repository root holds only the module definition and documentation, and every package lives in its own directory. Pin the current release with `@v0.4.0`:
 
 ```sh
-go get github.com/monstercameron/GoWebFrameWire/wire@v0.3.0
+go get github.com/monstercameron/GoWebFrameWire/wire@v0.4.0
 ```
 
 Follow the [getting started guide](docs/getting-started.md) for a complete deployable server example.
@@ -30,11 +30,13 @@ Follow the [getting started guide](docs/getting-started.md) for a complete deplo
 The optional modules are tagged separately. Add only the ones you use:
 
 ```sh
-go get github.com/monstercameron/GoWebFrameWire/providers/sql@v0.3.0      # SQLite, PostgreSQL and MySQL providers
-go get github.com/monstercameron/GoWebFrameWire/mcp@v0.3.0                # MCP resource adapter
-go get github.com/monstercameron/GoWebFrameWire/socket@v0.3.0             # application WebSockets
-go get github.com/monstercameron/GoWebFrameWire/providers/s3@v0.3.0       # S3 object signer
-go get github.com/monstercameron/GoWebFrameWire/providers/sql/mcpfeed@v0.3.0
+go get github.com/monstercameron/GoWebFrameWire/providers/sql@v0.4.0      # SQLite, PostgreSQL and MySQL providers
+go get github.com/monstercameron/GoWebFrameWire/mcp@v0.4.0                # MCP resource adapter
+go get github.com/monstercameron/GoWebFrameWire/socket@v0.4.0             # application WebSockets
+go get github.com/monstercameron/GoWebFrameWire/providers/s3@v0.4.0       # S3 object signer
+go get github.com/monstercameron/GoWebFrameWire/providers/sql/mcpfeed@v0.4.0
+go get github.com/monstercameron/GoWebFrameWire/h3@v0.4.0                 # HTTP/3 listener for wire.Serve
+go get github.com/monstercameron/GoWebFrameWire/acme@v0.4.0               # ACME certificates for wire.Serve
 ```
 
 Use `@main` for the latest merged development APIs. The native server wraps `http.Handler` and supports graceful drain, protected routes, scoped identities, Werks session cookies and dependency probes. See the [server example](wire/example_native_test.go) and [tested upstream contracts](docs/upstream-fixtures.md). These APIs can change before v1.
@@ -75,7 +77,7 @@ Use [`gateway.New`](docs/api.md#host-routing) on a separate listener to host mul
 
 Use [`dependency.Do`](dependency/retry.go) only at the initiating dependency call. Its zero policy attempts the call once. Additional attempts require an explicit replay-safe operation, a deadline, a Werks retry budget and `MaxAttempts` greater than one. Use one breaker per dependency. Never stack this with retries in a client or proxy.
 
-[`compresshttp.File`](compresshttp/compresshttp.go) selects precompressed static assets. Mount `compresshttp.DecodeRequest` on routes accepting bounded gzip input. Streaming responses keep their own flush behavior.
+[`compresshttp.File`](compresshttp/compresshttp.go) selects precompressed static assets and, with `WithAlternate`, image formats by `Accept`. Mount `compresshttp.DecodeRequest` on routes accepting bounded gzip input. Streaming responses keep their own flush behavior. Wrap server-rendered pages with `compresshttp.Dynamic` to negotiate gzip, or brotli and zstd through `WithEncoder`, without holding back flushed output.
 
 ## Configuration inspection on main
 

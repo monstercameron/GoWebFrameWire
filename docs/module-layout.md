@@ -27,6 +27,8 @@ The optional [SQL module](../providers/sql/README.md) keeps each database driver
 
 The optional [MCP module](../mcp/README.md) uses the same Wire snapshot as SQL and isolates the official Go SDK from the root dependency graph.
 
+The optional [HTTP/3 module](../h3/README.md) owns quic-go, and the optional [ACME module](../acme/README.md) owns `golang.org/x/crypto`. Neither imports Wire. `wire.Serve` accepts them through small interfaces, so the root gains no dependency.
+
 Additional database providers, protocol interoperability adapters and CLI tools
 belong in their own modules when they need dependencies beyond the standard
 library. Provider modules depend on the root contracts and the driver's

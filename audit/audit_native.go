@@ -86,6 +86,38 @@ func Before(ctx context.Context, op identity.Operation, sink Sink, effect func(c
 	return effect(ctx)
 }
 
+// RecordDenied records a redacted denial without requiring an authenticated
+// principal. It records verified actor fields when present and never records
+// the request, credential, or policy error. A sink failure is returned.
+func RecordDenied(ctx context.Context, op identity.Operation, sink Sink) error {
+	if ctx == nil {
+		return errors.New("audit: context is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if op.Name() == "" {
+		return errors.New("audit: operation is required")
+	}
+	if sink == nil {
+		return errors.New("audit: sink is required")
+	}
+	event := Event{Operation: op.Name(), Outcome: "denied"}
+	if principal, ok := identity.From(ctx); ok {
+		event.Issuer = principal.Issuer
+		event.Subject = principal.Subject
+		event.Tenant = principal.Tenant
+		event.ClientID = principal.ClientID
+	}
+	if requestID := app.RequestIDFromContext(ctx); access.SafeRequestID(requestID) {
+		event.RequestID = requestID
+	}
+	if err := sink.Record(ctx, event); err != nil {
+		return recordError{cause: err}
+	}
+	return nil
+}
+
 type recordError struct {
 	cause error
 }

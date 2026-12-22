@@ -37,9 +37,9 @@ deployment. Werks v1.18.0 adds server-side Extended CONNECT to `grpcws.Server`
 and `UpstreamProxy`. Wire's host HTTP/2 server must enable
 `EnableConnectProtocol` and explicitly allow the public browser Origin, which
 the ingress forwards to the private bridge. The `h1` mode below is an
-ordinary text WebSocket fallback; it does not carry typed calls. Typed writes
-over fallback, other duplex browser calls and generated protobuf calls through
-Chromium remain unproven.
+ordinary text WebSocket fallback; it does not carry typed calls. Typed calls
+over fallback remain unproven. The [production bridge matrix](#production-bridge-matrix)
+covers all four modes, generated protobuf calls and metadata through Chromium.
 
 ## Manual diagnostics
 
@@ -186,6 +186,101 @@ credential, and the TLS HTTP/2 service verified that credential and the
 request protocol. The test also verifies the external Origin passes through
 the ingress only because it is configured in `tunnel.Config.AllowedOrigins`.
 
+## Production bridge matrix
+
+`TestBridgeBrowser` is the acceptance matrix for the production path. It needs
+the same environment as `TestBrowser` and skips without `WIRE_INGRESS_BROWSER=1`.
+A Wasm client ([browserbridge](browserbridge/main.go)) runs in Chromium through
+the reference ingress (hop 1, HTTP/2 Extended CONNECT) into a `tunnel.Bridge`
+(hop 2, HTTP/2 Extended CONNECT) that calls an independent grpc-go
+`grpc.testing.TestService` over TLS HTTP/2. The same service is called by a
+native grpc-go client with the same inputs, so the results are compared rather
+than only asserted. No peer is mocked. The backend and its fixtures are in
+[bridge_backend_test.go](bridge_backend_test.go).
+
+Run it with the `Reproduce` environment above and the test name changed:
+
+```sh
+go -C interop/ingress test -race -count=3 -timeout=550s -v -run '^TestBridgeBrowser$' .
+```
+
+The bridge is built with `tunnel.New`, not `wire.WithTunnel`. Only the `Bridge`
+exposes `RevokeSession` in the pinned version. The front handler
+authenticates with `Server.Authenticate`, the same call `Server.Wrap` makes.
+
+Subtests:
+
+- `bridge-run` runs unary, server stream, client stream, bidi and one
+  FAILED_PRECONDITION call with a `grpc-status-details-bin` detail. Browser and
+  native results must match in messages, status, details and, where the client
+  exposes them, trailers. It also requires exactly one WebSocket for all calls,
+  and it requires every upgrade on both hops to be an HTTP/2.0 CONNECT with
+  `:protocol websocket`.
+- `bridge-run/early-data` requires the first bidi echo before the browser's
+  CloseSend.
+- `bridge-run/slow-reader` leaves a 4 MiB server stream unread, then requires a
+  unary call on the same socket to complete. The backend wrote all 256 messages,
+  4 MiB, while the browser never read them, so the stall was real. The browser
+  buffered them within the bridge's limits, and the unary still completed.
+  A stall large enough to exhaust those limits is not tested here.
+- `bridge-run/restart` leaves a hold call in flight. The Go side restarts the
+  backend when the handler starts. The call must fail with a gRPC status, the
+  hold handler must have run exactly once, and the browser's next fresh call
+  must succeed after the restart.
+- `bridge-run/delegated-credential` requires that browser calls reached the
+  backend with the delegated credential and native calls with their own. The
+  backend refuses any other credential, and the count must stay at zero.
+- `bridge-run/metadata` requires the application key `x-probe-tag`, which the
+  bridge allows, to reach the backend from the browser. The backend echoes the
+  value in the unary message and in the trailers of every other mode. Werks'
+  typed unary success path has no trailer accessor, so unary is checked through
+  its message.
+- `metadata-refused` sends a key outside the allowlist, and a caller-supplied
+  `authorization`, from the browser. Both must return PermissionDenied with
+  `metadata is not allowed`. The backend entry count and credential refusals must
+  stay at zero, and the bridge log must have no admitted call.
+- `permissions` runs only the refused calls in a separate browser session. The
+  denied method (routed, not authorized) must return PermissionDenied, the
+  unregistered method must return Unimplemented, and both must leave the backend
+  handler count at zero and cause no new backend connection. The bridge log must
+  record `outcome=denied` for the denied method at OPEN.
+- `revoke-open-stream` revokes the grant with `Bridge.RevokeSession` while the
+  browser's server stream is open. The browser receives messages, then the call
+  ends with a status (Unavailable, transport closed). The backend had produced
+  21 messages when `RevokeSession` returned, and the last message the browser
+  received was below that count. The backend's send fails rather than running to
+  completion. This bounds what the browser can see. It does not time-stamp
+  delivery in the browser, so a message already on the socket at revocation
+  could still arrive. The socket is closed when `RevokeSession` returns.
+- `http1-fallback-fails` sends hop 2 through the HTTP/1.1 Upgrade control. The
+  capture check must reject it. This shows the assertion is not vacuous.
+
+After the subtests, every server, client and bridge is closed and the goroutine
+count must return to its baseline.
+
+Known limits, stated rather than hidden:
+
+- Werks' typed client sends application metadata through
+  `grpcws.WithOutgoingMetadata`. It exposes trailers only on streams and on
+  failed calls, and it does not expose response headers. The metadata tests
+  therefore check the unary message and the trailers.
+- The module pins `github.com/monstercameron/GoWebFrameWire v0.3.1-0.20261222010120-973cad685f13`
+  (commit `973cad6`) and never uses a local replace. The matrix proves that
+  pinned Wire version, not uncommitted edits in the working tree.
+- In the pinned Wire version, `wire.Server` cannot revoke a session on a bridge
+  built with `wire.WithTunnel`, so the matrix builds the bridge directly.
+  Wire v0.4.0 adds `Server.RevokeSession`, which calls the same bridge method.
+- Chromium chooses the WebSocket protocol by its HTTP/2 session pool. With a
+  shared profile and a certificate-verifier reload after launch, it closed the
+  ingress session with `ERR_CERT_VERIFIER_CHANGED` and fell back to HTTP/1.1 in
+  roughly a third of runs. The driver now gives each launch its own `HOME` and
+  waits 2.5 seconds before navigating (`WIRE_PROBE_HOME`,
+  `WIRE_PROBE_SETTLE_MS`). The stabilized runs passed 16 of 16. `TestBrowser`
+  uses the same settings. The fallback check stays strict; the settings only
+  remove the startup race.
+- The HTTP/1.1 control is refused by the Wire hop with 403, so it shows the
+  checker rejects a fallback attempt, not a working fallback session.
+
 ## Module checks
 
 From this directory:
@@ -205,4 +300,5 @@ Remove-Item -LiteralPath $probeBuild
 ```
 
 `go test -race -count=1 ./...` is unavailable on this host because Go reports
-that the race detector is unsupported on `windows/arm64`.
+that the race detector is unsupported on `windows/arm64`. The Linux run in
+[Production bridge matrix](#production-bridge-matrix) uses it.

@@ -3,9 +3,11 @@
 package audit
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -42,6 +44,36 @@ func TestBeforeAcknowledgesBeforeEffect(t *testing.T) {
 	}
 	if got, want := fmt.Sprint(order), "[audit effect]"; got != want {
 		t.Errorf("call order = %q, want %q", got, want)
+	}
+}
+
+func TestSlogSinkRecordsSafeAuditFieldsWithoutCredentials(t *testing.T) {
+	var output bytes.Buffer
+	sink := SlogSink{Logger: slog.New(slog.NewJSONHandler(&output, nil))}
+	ctx := context.Background()
+	op := mustOperation(t)
+	if err := RecordDenied(ctx, op, sink); err != nil {
+		t.Fatal(err)
+	}
+	if err := Before(verifiedContext(), op, sink, func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.Record(ctx, Event{
+		Operation: op.Name(), Subject: "SYN_TOKEN_001", Tenant: "SYN_COOKIE_002",
+		ClientID: "SYN_BEARER_003", RequestID: "req-syn-0009", Outcome: "attempt",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := output.String()
+	for _, want := range []string{`"outcome":"denied"`, `"outcome":"attempt"`, `"operation":"feed.post.write"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("audit output missing %q: %s", want, got)
+		}
+	}
+	for _, forbidden := range []string{"SYN_TOKEN_001", "SYN_COOKIE_002", "SYN_BEARER_003", "Authorization", "Cookie"} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("audit output contains %q: %s", forbidden, got)
+		}
 	}
 }
 
