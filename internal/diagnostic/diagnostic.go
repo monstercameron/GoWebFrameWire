@@ -24,13 +24,15 @@ type Queue struct {
 }
 
 type job struct {
+	ctx     context.Context
 	handler slog.Handler
 	record  slog.Record
 }
 
 // New creates a diagnostic queue with capacity queued records. Capacities
 // below one are treated as one. A nil logger uses slog.Default. The worker
-// processes records in admission order and never retains request contexts.
+// processes records in admission order. Each queued record keeps its context
+// values, without cancellation, until the sink has handled it.
 func New(logger *slog.Logger, capacity int) *Queue {
 	if logger == nil {
 		logger = slog.Default()
@@ -80,7 +82,7 @@ func (q *Queue) Shutdown(ctx context.Context) error {
 func (q *Queue) run() {
 	defer close(q.done)
 	for item := range q.jobs {
-		if err := item.handler.Handle(context.Background(), item.record); err != nil {
+		if err := item.handler.Handle(context.WithoutCancel(item.ctx), item.record); err != nil {
 			q.errMu.Lock()
 			// A broken collector must not create an unbounded chain of errors.
 			if q.err == nil {
@@ -100,8 +102,11 @@ func (h *handler) Enabled(ctx context.Context, level slog.Level) bool {
 	return h.sink.Enabled(ctx, level)
 }
 
-func (h *handler) Handle(_ context.Context, record slog.Record) error {
-	item := job{handler: h.sink, record: record.Clone()}
+func (h *handler) Handle(ctx context.Context, record slog.Record) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	item := job{ctx: ctx, handler: h.sink, record: record.Clone()}
 	h.queue.mu.Lock()
 	defer h.queue.mu.Unlock()
 	if h.queue.closed {

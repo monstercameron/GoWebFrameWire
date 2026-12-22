@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+- Add `wire.Serve`, which binds HTTP/1.1, HTTP/2, h2c and optional HTTP/3 listeners, redirects plain HTTP while keeping probes, reloads certificate files and drains in a fixed order. The new `h3` and `acme` modules keep quic-go and autocert out of the root.
+- Nested `Wrap` calls of one `Server` admit and log a request once.
+- Send `Retry-After` and `Connection: close` on refusals while draining. Add `WithRetryAfter` and `WithUnavailable`.
+- Log method, path, protocol, bytes and content encoding for each request. The path is new in the log and never includes the query. Panic records now carry the panic type and stack, but not the value. Add `WithAccessLog`, `WithPanicHandler` and `DroppedLogs`.
+- Keep HTTP/2 Extended CONNECT tunnels and sockets open until their session expires. Before, the host server's `ReadTimeout` or `WriteTimeout` cut them off.
+- Add content ETags, file options, `Accept` negotiation and dynamic compression to `compresshttp`.
+- Add `tunnel.Config.Recheck` to check authorization again when a response is delivered.
+
 ## 0.3.0
 
 - Require GoWebFrameWerks v1.18.0. Wire serves and proxies the grpc-ws tunnel over HTTP/2 Extended CONNECT, with a Chromium test of a two-hop reference ingress.

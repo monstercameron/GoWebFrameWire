@@ -25,9 +25,13 @@ type config struct {
 	health   healthConfig
 	boundary func(http.Handler) http.Handler
 	authConfig
-	mapper ErrorMapper
-	delay  time.Duration
-	logger *slog.Logger
+	mapper      ErrorMapper
+	delay       time.Duration
+	retry       time.Duration
+	unavailable http.Handler
+	accessLog   AccessLog
+	panicPage   func(w http.ResponseWriter, r *http.Request, value any, stack []byte)
+	logger      *slog.Logger
 }
 
 // WithTunnel mounts a private routed bridge at /_fw/grpc-ws inside Wrap.
@@ -54,6 +58,80 @@ func WithDrainDelay(d time.Duration) Option {
 			return errors.New("wire: drainDelay must not be negative")
 		}
 		c.delay = d
+		return nil
+	}
+}
+
+// WithRetryAfter sets the Retry-After value on refusals sent while draining or
+// stopped. The value is rounded up to whole seconds, with a minimum of one. The
+// default is the drain delay from WithDrainDelay. It rejects a zero or negative
+// duration.
+func WithRetryAfter(d time.Duration) Option {
+	return func(c *config) error {
+		if d <= 0 {
+			return errors.New("wire: retryAfter must be positive")
+		}
+		c.retry = d
+		return nil
+	}
+}
+
+// WithUnavailable renders the refusal page for requests that admission does
+// not take while draining or stopped. Before h runs, Wire sets Retry-After,
+// Cache-Control: no-store and, for HTTP/1.x only, Connection: close. Any status
+// h commits becomes 503. Refusals are not admitted, counted or access logged.
+// A panic in h is logged without its value and answered with the plain 503. It
+// rejects a nil handler.
+func WithUnavailable(h http.Handler) Option {
+	return func(c *config) error {
+		if h == nil {
+			return errors.New("wire: missing unavailable handler")
+		}
+		c.unavailable = h
+		return nil
+	}
+}
+
+// AccessLog shapes the completion record that Wrap writes once for each
+// admitted request. It takes effect only with WithLogger. The record holds
+// request_id, method, path (never the query), proto, status, duration_ms, bytes
+// written, content_encoding when set, and trace and peer fields when known. The
+// zero value logs at Info with no extra fields.
+type AccessLog struct {
+	// Level is the completion record level.
+	Level slog.Level
+	// Skip suppresses the record when it returns true. It runs once per admitted
+	// request after the handler. A panic in Skip keeps the record.
+	Skip func(r *http.Request, status int) bool
+	// Fields adds attributes after the built-in fields. It runs once per admitted
+	// request after the handler. A panic drops its attributes. Do not return
+	// secrets, cookies, tokens, raw queries or payloads.
+	Fields func(r *http.Request) []slog.Attr
+}
+
+// WithAccessLog configures the completion record. It rejects nothing: a nil
+// Skip or Fields is ignored.
+func WithAccessLog(l AccessLog) Option {
+	return func(c *config) error {
+		c.accessLog = l
+		return nil
+	}
+}
+
+// WithPanicHandler renders the application's page when a handler panics before
+// its response is committed. The status defaults to 500 if the page writes
+// without one. If the page panics or writes nothing, Wire sends a plain 500.
+// After a commit, the page is not called and the connection is aborted.
+//
+// Wire never logs the panic value: the panic record carries only its type and
+// a bounded stack. Do not write value to the client or to logs unless it is
+// known to be safe. It rejects a nil handler.
+func WithPanicHandler(fn func(w http.ResponseWriter, r *http.Request, value any, stack []byte)) Option {
+	return func(c *config) error {
+		if fn == nil {
+			return errors.New("wire: missing panic handler")
+		}
+		c.panicPage = fn
 		return nil
 	}
 }
@@ -99,6 +177,7 @@ type Server struct {
 	requests        map[*request]struct{}
 	admissionClosed chan struct{}
 	idle            chan struct{}
+	refuse          *refusal
 }
 
 type request struct{ cancel context.CancelFunc }
@@ -142,14 +221,24 @@ func New(opts ...Option) (*Server, error) {
 		s.logs = diagnostic.New(c.logger, 256)
 		s.cfg.logger = s.logs.Logger()
 	}
+	s.refuse = newRefusal(c.retry, c.delay, c.unavailable, s.cfg.logger)
 	return s, nil
 }
 
 // Wrap adds admission, cancellation and recovery to next. A zero-value
 // Server or a missing handler refuses requests without reading the body.
+//
+// Nested Wrap calls of the same Server are safe. The outer Wrap admits,
+// tracks and logs the request once, and an inner Wrap of that Server only runs
+// the authentication, boundary and CSRF checks before its next handler. Wraps
+// of different Servers each admit and log the request.
 func (s *Server) Wrap(next http.Handler) http.Handler {
+	fail := &zeroRefusal
+	if s != nil && s.refuse != nil {
+		fail = s.refuse
+	}
 	if s == nil || s.idle == nil || next == nil {
-		return http.HandlerFunc(unavailable)
+		return http.HandlerFunc(fail.serve)
 	}
 	if b := s.cfg.bridge; b != nil {
 		fallback := next
@@ -188,17 +277,37 @@ func (s *Server) Wrap(next http.Handler) http.Handler {
 	if s.cfg.boundary != nil {
 		dispatch = s.cfg.boundary(dispatch)
 	}
-	handler := access.Wrap(dispatch, s.cfg.logger)
+	// core runs authentication, boundary and CSRF checks without admission or
+	// access records. A nested Wrap of this Server uses it directly.
+	core := dispatch
+	handler := access.WrapWith(core, access.Options{
+		Logger: s.cfg.logger,
+		Level:  s.cfg.accessLog.Level,
+		Skip:   s.cfg.accessLog.Skip,
+		Fields: s.cfg.accessLog.Fields,
+		Panic:  s.cfg.panicPage,
+	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if served, _ := r.Context().Value(servedKey{}).(*Server); served == s {
+			// The outer Wrap of this Server already admitted, tracked and
+			// logged the request. Security checks still run in core.
+			core.ServeHTTP(w, r)
+			return
+		}
 		ctx, req := s.track(r.Context())
 		if req == nil {
-			unavailable(w, r)
+			fail.serve(w, r)
 			return
 		}
 		defer s.release(req)
+		ctx = context.WithValue(ctx, servedKey{}, s)
 		handler.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
+
+// servedKey marks a request admitted by a Server, so a nested Wrap of the same
+// Server does not admit or log it a second time.
+type servedKey struct{}
 
 func (s *Server) track(ctx context.Context) (context.Context, *request) {
 	s.mu.Lock()
@@ -212,11 +321,6 @@ func (s *Server) track(ctx context.Context) (context.Context, *request) {
 	return ctx, req
 }
 
-func unavailable(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
-}
-
 func (s *Server) release(req *request) {
 	req.cancel()
 	s.mu.Lock()
@@ -227,6 +331,16 @@ func (s *Server) release(req *request) {
 	}
 }
 
+// DroppedLogs reports diagnostic records dropped because the log queue was full
+// or had shut down. It returns zero when no logger is configured. It is safe on
+// a nil or zero-value Server.
+func (s *Server) DroppedLogs() uint64 {
+	if s == nil || s.logs == nil {
+		return 0
+	}
+	return s.logs.Dropped()
+}
+
 // Draining reports withdrawal immediately, including the propagation delay.
 func (s *Server) Draining() bool {
 	s.mu.Lock()
@@ -234,8 +348,16 @@ func (s *Server) Draining() bool {
 	return s.draining
 }
 
-// BeginDrain withdraws readiness, then stops admission after the propagation
-// interval. Any caller's cancellation shortens the shared withdrawal period.
+// BeginDrain withdraws readiness, then blocks until the drain delay set by
+// WithDrainDelay elapses, ctx ends, or admission is already closed. It then
+// stops admission and returns nil, or ctx.Err() if ctx ended first. With a zero
+// delay it stops admission and returns at once.
+//
+// Draining reports true before BeginDrain waits, so readiness is withdrawn
+// while the call blocks. To do other shutdown work in parallel, such as closing
+// an HTTP/3 listener or stopping background jobs, run BeginDrain in a goroutine.
+// Any caller's cancellation shortens the shared withdrawal period for all
+// concurrent callers.
 func (s *Server) BeginDrain(ctx context.Context) error {
 	if s == nil || s.idle == nil {
 		return errors.New("wire: uninitialized server")
@@ -286,9 +408,11 @@ func (s *Server) stopAdmission() {
 	}
 }
 
-// Shutdown drains the server and waits for admitted requests. On deadline
-// it cancels stragglers and returns the context error. A later call can
-// wait for cleanup. The host still owns the HTTP server and listeners.
+// Shutdown drains the server and waits for admitted requests. It calls
+// BeginDrain first, so it blocks for the drain delay before it waits for
+// requests. On deadline it cancels stragglers and returns the context error. A
+// later call can wait for cleanup. The host still owns the HTTP server and
+// listeners.
 func (s *Server) Shutdown(ctx context.Context) error {
 	err := s.BeginDrain(ctx)
 	if s == nil || s.idle == nil {

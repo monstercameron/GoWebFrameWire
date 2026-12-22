@@ -103,6 +103,10 @@ func Handler(config Config) (http.Handler, error) {
 			if err != nil {
 				return
 			}
+			// The host server's timeouts would cut off this long request. The
+			// session expiry bounds it instead.
+			_ = h2conn.controller.SetReadDeadline(expiresAt)
+			_ = h2conn.controller.SetWriteDeadline(expiresAt)
 			conn = h2conn
 		} else {
 			if r.Method != http.MethodGet {
