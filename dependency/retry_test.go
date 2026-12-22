@@ -92,6 +92,23 @@ func TestRetryPrerequisites(t *testing.T) {
 	}
 }
 
+func TestDoZeroPolicyAndNilContext(t *testing.T) {
+	calls := 0
+	got, err := Do(context.Background(), Policy{}, func(context.Context) (int, error) {
+		calls++
+		return 7, nil
+	})
+	if err != nil || got != 7 || calls != 1 {
+		t.Fatalf("Do() = (%d, %v), calls=%d; want (7, nil), calls=1", got, err, calls)
+	}
+	if _, err := Do[int](nil, Policy{}, func(context.Context) (int, error) {
+		t.Fatal("call ran with nil context")
+		return 0, nil
+	}); err == nil {
+		t.Fatal("Do with nil context succeeded")
+	}
+}
+
 func TestCancellationAndBreakerIsolation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)

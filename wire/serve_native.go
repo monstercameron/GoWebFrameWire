@@ -18,7 +18,6 @@ import (
 
 const (
 	defaultShutdownTimeout = 30 * time.Second
-	defaultReadTimeout     = 60 * time.Second
 	altSvcMaxAge           = 86400
 )
 

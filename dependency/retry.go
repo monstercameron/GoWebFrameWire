@@ -46,21 +46,26 @@ func Do[T any](ctx context.Context, policy Policy, call func(context.Context) (T
 	if call == nil {
 		return zero, errors.New("dependency call is nil")
 	}
+	if ctx == nil {
+		return zero, errors.New("dependency context is nil")
+	}
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
-	if !policy.Breaker.Allow() {
+	if policy.Breaker != nil && !policy.Breaker.Allow() {
 		return zero, ErrCircuitOpen
 	}
 	// Settle every admitted probe, including a cancelled half-open request.
 	healthy := false
-	defer func() {
-		if healthy {
-			policy.Breaker.RecordSuccess()
-		} else {
-			policy.Breaker.RecordFailure()
-		}
-	}()
+	if policy.Breaker != nil {
+		defer func() {
+			if healthy {
+				policy.Breaker.RecordSuccess()
+			} else {
+				policy.Breaker.RecordFailure()
+			}
+		}()
+	}
 	if policy.Budget != nil {
 		policy.Budget.RecordRequest()
 	}

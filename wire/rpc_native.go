@@ -59,21 +59,18 @@ func measuredDispatch(m *rpc.MetricsRegistry) rpc.Middleware {
 	measure := m.Middleware()
 	return func(next rpc.HandlerFunc) rpc.HandlerFunc {
 		return func(ctx context.Context, call *rpc.Call, in any) (any, error) {
-			var failure any
 			wrapped := measure(func(ctx context.Context, call *rpc.Call, in any) (out any, err error) {
 				defer func() {
 					if p := recover(); p != nil {
-						failure = p
+						if p == http.ErrAbortHandler {
+							panic(p)
+						}
 						err = errors.New("wire: RPC handler panic")
 					}
 				}()
 				return next(ctx, call, in)
 			})
-			out, err := wrapped(ctx, call, in)
-			if failure != nil {
-				panic(failure)
-			}
-			return out, err
+			return wrapped(ctx, call, in)
 		}
 	}
 }
