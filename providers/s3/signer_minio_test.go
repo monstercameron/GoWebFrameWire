@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -99,9 +100,10 @@ func TestMinIOVersionPinnedUpload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dataTransport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}, ForceAttemptHTTP2: false}
+	// MinIO closes a connection after refusing an upload, and net/http does not
+	// retry a PUT sent on it, so give every request its own connection.
+	dataTransport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}, ForceAttemptHTTP2: false, DisableKeepAlives: true}
 	dataClient := &http.Client{Transport: dataTransport, Timeout: 10 * time.Second}
-	t.Cleanup(dataTransport.CloseIdleConnections)
 	payload, mediaType := []byte("version-one-body"), "text/plain"
 	upload, err := signer.SignUpload(ctx, "stage/item", int64(len(payload)), mediaType, time.Now().Add(2*time.Minute))
 	if err != nil {
@@ -117,7 +119,7 @@ func TestMinIOVersionPinnedUpload(t *testing.T) {
 		req.Header.Set("If-None-Match", "*")
 		resp, err := dataClient.Do(req)
 		if err != nil {
-			t.Fatalf("signed PUT request failed; MinIO log: %s", serverOutput.String())
+			t.Fatalf("signed PUT request failed: %v; MinIO log: %s", errors.Unwrap(err), serverOutput.String()) // the full error holds the signed URL
 		}
 		return resp
 	}
