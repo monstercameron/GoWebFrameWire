@@ -2,7 +2,8 @@
 
 **Review date:** 2026-12-20  
 **Reviewed source:** `b67667ede5df0ba6d4752660584250772e8cf728`  
-**Decision:** HOLD both gates. The local evidence below is reproducible, but required predecessors remain open and C11's full production bridge acceptance is not covered by the available fixtures.
+**Current decision:** A08 PASS on 2026-12-21, see [the update](#update-2026-12-21-a08). C11 is still on hold.  
+**Decision on the review date:** HOLD both gates. The local evidence below is reproducible, but required predecessors remain open and C11's full production bridge acceptance is not covered by the available fixtures.
 
 ## A08 — architecture and reproducible build baseline
 
@@ -95,3 +96,31 @@ service. The two-hop Wasm fixture is supporting evidence only.
 Do not mark either gate ready to close. The verified local build and browser
 results are bounded to the recorded artifacts and fixture paths. No passing
 claim is made for unresolved predecessors or unexercised production behavior.
+
+## Update 2026-12-21: A08
+
+**Result: PASS.** Reviewed at `973cad6` on `release/v0.4.0` with Go 1.28rc1 on linux/arm64. All seven A predecessors (#7–#13) are met.
+
+| Predecessor | Evidence |
+| --- | --- |
+| #7, #8, #9, #12, #13 | Closed with evidence before this review |
+| #10 A04 | Closed by #174. [`trust-boundaries.md`](../trust-boundaries.md) names the test behind each fail-closed scenario |
+| #11 A05 | [`budgets.md`](../budgets.md) sets the hardware, limits, units, measurement method and soak length before testing. `TestReferenceValidate` rejects 15 inconsistent settings, including a retry window longer than its replay record and propagation longer than the shutdown budget |
+
+- **Reproducible build:** two clean builds of `interop/native` with `-trimpath -buildvcs=false` produced the same SHA-256, `6025a0545ff8528cec1cd0d57f6b0907db18733f5f0a64efac946b2c4acdbdee`. This repeats on one machine and toolchain. It is not a cross-platform claim.
+- **Minimum app:** the root module depends only on the standard library and Werks. Drivers, gRPC, S3 and MCP stay in nested modules.
+
+A05 asked for budgets to be set before testing, so passing it does not claim that any target has been measured. Measurement belongs to #63.
+
+### Open upstream work and its owner here
+
+| Upstream | Consuming issue |
+| --- | --- |
+| Werks [#95](https://github.com/monstercameron/GoWebFrameWerks/issues/95), generated feed | #60, then #61, #65 and #66 |
+| Werks [#96](https://github.com/monstercameron/GoWebFrameWerks/issues/96), exact-version release checks | #62 |
+| Werks [PR #152](https://github.com/monstercameron/GoWebFrameWerks/pull/152), deferred replay responses | #79 |
+
+### Risks carried forward
+
+- Go 1.28 is a release candidate. #67 requires a stable toolchain and a rerun of the evidence.
+- Every performance value in `budgets.md` is an unmeasured target until #63 runs on the reference hardware.
