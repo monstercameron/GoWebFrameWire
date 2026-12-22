@@ -19,20 +19,22 @@ Use Go 1.28rc1 or a compatible newer toolchain. Inside a Go module, run
 go get github.com/monstercameron/GoWebFrameWire/wire
 ```
 
-Import `"github.com/monstercameron/GoWebFrameWire/wire"`; the package name is `wire`. The repository root holds only the module definition and documentation, and every package lives in its own directory. Pin the current release with `@v0.2.0`:
+Import `"github.com/monstercameron/GoWebFrameWire/wire"`; the package name is `wire`. The repository root holds only the module definition and documentation, and every package lives in its own directory. Pin the current release with `@v0.3.0`:
 
 ```sh
-go get github.com/monstercameron/GoWebFrameWire/wire@v0.2.0
+go get github.com/monstercameron/GoWebFrameWire/wire@v0.3.0
 ```
+
+Follow the [getting started guide](docs/getting-started.md) for a complete deployable server example.
 
 The optional modules are tagged separately. Add only the ones you use:
 
 ```sh
-go get github.com/monstercameron/GoWebFrameWire/providers/sql@v0.2.0      # SQLite, PostgreSQL and MySQL providers
-go get github.com/monstercameron/GoWebFrameWire/mcp@v0.2.0                # MCP resource adapter
-go get github.com/monstercameron/GoWebFrameWire/socket@v0.2.0             # application WebSockets
-go get github.com/monstercameron/GoWebFrameWire/providers/s3@v0.2.0       # S3 object signer
-go get github.com/monstercameron/GoWebFrameWire/providers/sql/mcpfeed@v0.2.0
+go get github.com/monstercameron/GoWebFrameWire/providers/sql@v0.3.0      # SQLite, PostgreSQL and MySQL providers
+go get github.com/monstercameron/GoWebFrameWire/mcp@v0.3.0                # MCP resource adapter
+go get github.com/monstercameron/GoWebFrameWire/socket@v0.3.0             # application WebSockets
+go get github.com/monstercameron/GoWebFrameWire/providers/s3@v0.3.0       # S3 object signer
+go get github.com/monstercameron/GoWebFrameWire/providers/sql/mcpfeed@v0.3.0
 ```
 
 Use `@main` for the latest merged development APIs. The native server wraps `http.Handler` and supports graceful drain, protected routes, scoped identities, Werks session cookies and dependency probes. See the [server example](wire/example_native_test.go) and [tested upstream contracts](docs/upstream-fixtures.md). These APIs can change before v1.
@@ -59,7 +61,7 @@ Pass [`tunnel.Config`](tunnel/tunnel_native.go) to `wire.WithTunnel` alongside `
 
 The bridge binds each socket to the verified principal's `GrantID` and `Revision`. After the session store commits logout or rotation, call `bridge.RevokeSession(grantID, revision)` to close every socket using that credential revision. Keep the authenticator backed by the same authoritative revocation state so a later handshake with the old grant is rejected. This also stops delivery on active sockets; a resource denial still ends only its OPEN. Per-OPEN admission and completion logs include the outer request ID, an opaque connection ID, the fixed method name and outcome/status. They exclude credentials, caller metadata and payloads. Set `tunnel.Config.Logger` to select the application logger.
 
-The [routed bridge](tunnel/lifecycle_native_test.go) supports HTTP/1.1 Upgrade with TLS HTTP/2 upstream. Configure message, concurrency, stream and socket limits through `tunnel.Config`; share `grpcws.NewQueueBudget` among bridges in one application when they need an app-wide byte cap. Werks v1.16.0 provides the per-OPEN admission and completion hooks used for session checks and redacted log correlation. Werks' real TLS/HTTP/2 Extended CONNECT server and proxy tests are in [PR #148](https://github.com/monstercameron/GoWebFrameWerks/pull/148); that handshake support is not part of the released v1.16.0 dependency. Go 1.28rc1 disables Extended CONNECT by default, so its test peer sets `GODEBUG=http2xconnect=1`. The bridge still does not replace application service checks for object ownership or shared quota. [The reference service test](tunnel/reference_service_native_test.go) sends direct HTTP/2 gRPC and tunneled calls to the same service policy and quota state, but cannot establish that a particular application uses those checks. Live delivery checks remain separate deployment work.
+The [routed bridge](tunnel/lifecycle_native_test.go) supports HTTP/1.1 Upgrade and RFC 8441 Extended CONNECT when the hosting HTTP/2 server enables `EnableConnectProtocol`. Set explicit public `AllowedOrigins`, and configure message, concurrency, stream and socket limits through `tunnel.Config`; share `grpcws.NewQueueBudget` among bridges in one application when they need an app-wide byte cap. Werks v1.18.0 supplies the real server and proxy Extended CONNECT support plus the per-OPEN admission and completion hooks. Go 1.28rc1 may require `GODEBUG=http2xconnect=1` on test peers. The bridge still does not replace application service checks for object ownership or shared quota. [The reference service test](tunnel/reference_service_native_test.go) sends direct HTTP/2 gRPC and tunneled calls to the same service policy and quota state, but cannot establish that a particular application uses those checks. Live delivery checks remain separate deployment work.
 
 ## Ordinary application WebSockets
 
@@ -73,7 +75,7 @@ Use [`gateway.New`](docs/api.md#host-routing) on a separate listener to host mul
 
 Use [`dependency.Do`](dependency/retry.go) only at the initiating dependency call. Its zero policy attempts the call once. Additional attempts require an explicit replay-safe operation, a deadline, a Werks retry budget and `MaxAttempts` greater than one. Use one breaker per dependency. Never stack this with retries in a client or proxy.
 
-[`compresshttp.File`](compresshttp/compresshttp.go) selects precompressed static assets. Mount `compresshttp.DecodeRequest` on routes accepting bounded gzip input. Streaming responses keep their own flush behavior.
+[`compresshttp.File`](compresshttp/compresshttp.go) selects precompressed static assets and, with `WithAlternate`, image formats by `Accept`. Mount `compresshttp.DecodeRequest` on routes accepting bounded gzip input. Streaming responses keep their own flush behavior. Wrap server-rendered pages with `compresshttp.Dynamic` to negotiate gzip, or brotli and zstd through `WithEncoder`, without holding back flushed output.
 
 ## Configuration inspection on main
 
@@ -97,9 +99,9 @@ For mandatory auditing, call `audit.Before(ctx, op, sink, effect)` **after** che
 
 ## Rendering on main
 
-Use [`render.New`](render/admission_native.go) to configure a Werks concurrency limiter for each resolved page pattern. Pass `app.WithSSRAdmission(admission)` to `app.New`. Unconfigured patterns fail closed. For pages that can start without loader data, supply a static, data-free `Shell` and wrap the page handler with `admission.Wrap`. Only a live GET rejected by that route's limiter before commitment can receive the shell. The queue timeout bounds waiting for a slot. Set loader deadlines separately.
+Use [`render.New`](render/admission_native.go) to configure a Werks concurrency limiter for each resolved page pattern. Pass `app.WithSSRAdmission(admission)` to `app.New`; `Route.RenderTimeout` bounds queue wait and loader/render work with the context-aware admission API in Werks v1.18.0. Add `app.WithSSRObserver(admission.ObserveSSR)` to collect loader duration. Unconfigured patterns fail closed. For pages that can start without loader data, supply a static, data-free `Shell` and wrap the page handler with `admission.Wrap`. Only a live GET rejected by that route's limiter before commitment can receive the shell, with `private, no-store` headers.
 
-For private pages, use [`render.WithPrivateScope`](render/scope_native.go) with the verified request context, a trusted session record ID, locale and build. Propagate the returned context into rendering and call `render.SetPrivateHeaders` before writing. Keep credentials and private claims out of browser-visible state.
+For private pages, use [`render.WithPrivateScope`](render/scope_native.go) with the verified request context, a trusted session record ID, locale and build. Its component cache scope also includes identity and permission revision. Propagate the returned context into buffered and streamed rendering and call `render.SetPrivateHeaders` before writing. Keep credentials and private claims out of browser-visible state.
 
 ## Signed uploads on main
 
@@ -181,5 +183,7 @@ The proposed `fw new --template=feed` generates a working stack. Run it on two i
 Start with the [Werks prerequisites and owners](docs/v1.md#a-fix-werks-first). The [release rehearsal](docs/v1.md#release-rehearsal) defines the finish line. HTTP/3, gRPC-Web and WebRTC follow v1.
 
 ## Documentation and support
+
+Production operators: see the [support matrix](docs/support-matrix.md), [public contracts](docs/contracts.md), and [operator runbooks](docs/runbooks/README.md). These records distinguish tested behavior from unqualified deployment paths.
 
 Run `go run -C site -tags production .` from the repo root to render [docs/api.md](docs/api.md) as static HTML. Open `site/dist/index.html`. The site builds in its own Go module. See [contributing](CONTRIBUTING.md), [support](SUPPORT.md), [security](SECURITY.md), [changelog](CHANGELOG.md) and the [MIT license](LICENSE).

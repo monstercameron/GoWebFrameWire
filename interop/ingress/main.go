@@ -142,6 +142,9 @@ func ingressHandler(backendURL, backendMode string, client *http.Client) http.Ha
 			return
 		}
 		upstream.Header.Set(":protocol", "websocket")
+		if origin := r.Header.Get("Origin"); origin != "" {
+			upstream.Header.Set("Origin", origin)
+		}
 		if subprotocol := r.Header.Get("Sec-WebSocket-Protocol"); subprotocol != "" {
 			upstream.Header.Set("Sec-WebSocket-Protocol", subprotocol)
 		}

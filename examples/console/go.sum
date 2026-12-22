@@ -1,6 +1,6 @@
-github.com/monstercameron/GoWebFrameWerks v1.16.0 h1:eRv9WmCuRNdXxOp7fhmwnx/swegFAkP/syTkFus7WeU=
-github.com/monstercameron/GoWebFrameWerks v1.16.0/go.mod h1:ncHcpfFbXy5aygAEO4xdnjtfwxqCnm3Rlelyx2uGDYc=
+github.com/monstercameron/GoWebFrameWerks v1.18.0 h1:YI52+uyk7vWZc12RPtHfY4Y+RJSFHA5c2u0GpiDt5q4=
+github.com/monstercameron/GoWebFrameWerks v1.18.0/go.mod h1:ncHcpfFbXy5aygAEO4xdnjtfwxqCnm3Rlelyx2uGDYc=
 github.com/monstercameron/GoWebFrameWidgets v0.15.3 h1:y3JgCopsRSuh5+nASvoOTo1BLbSEco/cM4ahWo5LzJU=
 github.com/monstercameron/GoWebFrameWidgets v0.15.3/go.mod h1:WDy2Qyq6VPrJCcyaEBmMpa+JD+tfI2sxgDcQJDfyXkw=
-github.com/monstercameron/GoWebFrameWire v0.1.1-0.20261221030811-a1ee0737cc10 h1:9vh32ltjOJOWG3IjUMKoiwLwiLCTNNJqQE9VBXh/xSU=
-github.com/monstercameron/GoWebFrameWire v0.1.1-0.20261221030811-a1ee0737cc10/go.mod h1:+raSsNLJw076W1/bcFQ4mofsDzt2Zo8JnZ2rHao0J/k=
+github.com/monstercameron/GoWebFrameWire v0.2.1-0.20261221034511-7efa320afd12 h1:SBaN7PpNAhx0q7odCLVaDtYXy30s0xLVdvbI1xRwno8=
+github.com/monstercameron/GoWebFrameWire v0.2.1-0.20261221034511-7efa320afd12/go.mod h1:nfajLNmnZ9ZbIbCSa9B1kB+XMCH22qyDX8ryzBYiaJY=

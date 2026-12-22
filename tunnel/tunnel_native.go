@@ -35,6 +35,11 @@ type Authorizer func(context.Context, identity.Principal, string, grpcws.Metadat
 // service audience. Its expiration must not exceed the supplied deadline.
 type Delegator func(context.Context, identity.Principal, string, time.Time) (string, error)
 
+// Rechecker decides whether the next queued message of an admitted call may
+// still be delivered. It receives the connection's principal and the full
+// method. The context carries the call's deadline and incoming metadata.
+type Rechecker func(context.Context, identity.Principal, string) identity.Outcome
+
 // Config maps full method names to HTTPS origins and configures tunnel limits.
 // MetadataKeys allows application metadata through to the service. Leave it
 // empty by default. The reserved fw-build field always passes for build-aware
@@ -43,9 +48,15 @@ type Delegator func(context.Context, identity.Principal, string, time.Time) (str
 // create separate budgets to isolate applications. Callbacks must be
 // concurrent-safe and respect cancellation. Verified principals must have a
 // stable GrantID and Revision for session revocation. Logger receives redacted
-// per-OPEN outcomes; nil uses slog.Default.
+// per-OPEN outcomes; nil uses slog.Default. Recheck, when set, runs before each
+// message reaches the caller and must finish within one second. Any outcome
+// other than Allow ends that call only, with PermissionDenied, and discards its
+// queued messages; other calls on the connection continue. Without it, an
+// admitted call stops on session revocation or expiry but not on a narrower
+// policy change.
 type Config struct {
 	Routes               map[string]string
+	AllowedOrigins       []string
 	MetadataKeys         []string
 	TLSConfig            *tls.Config
 	MaxMessageBytes      int
@@ -54,6 +65,7 @@ type Config struct {
 	MaxSocketQueueBytes  int
 	QueueBudget          *grpcws.QueueBudget
 	Authorize            Authorizer
+	Recheck              Rechecker
 	Delegate             Delegator
 	Logger               *slog.Logger
 }
@@ -65,6 +77,7 @@ type Bridge struct {
 	proxy     *grpcws.UpstreamProxy
 	transport *http.Transport
 	logger    *slog.Logger
+	recheck   Rechecker
 	mu        sync.Mutex
 	sockets   map[grantKey]map[*trackedConn]struct{}
 	cancels   map[grantKey]map[*cancelRegistration]struct{}
@@ -77,7 +90,27 @@ type grantKey struct {
 	revision uint64
 }
 
-type cancelRegistration struct{ cancel context.CancelFunc }
+type cancelRegistration struct {
+	mu        sync.Mutex
+	active    bool
+	terminate func()
+}
+
+func (r *cancelRegistration) stop() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.active {
+		return
+	}
+	r.active = false
+	r.terminate()
+}
+
+func (r *cancelRegistration) close() {
+	r.mu.Lock()
+	r.active = false
+	r.mu.Unlock()
+}
 
 type connectionKey struct{}
 
@@ -127,11 +160,12 @@ func New(cfg Config) (*Bridge, error) {
 		logger = slog.Default()
 	}
 	bridge := &Bridge{
-		transport: base, logger: logger, sockets: make(map[grantKey]map[*trackedConn]struct{}),
+		transport: base, logger: logger, recheck: cfg.Recheck, sockets: make(map[grantKey]map[*trackedConn]struct{}),
 		cancels: make(map[grantKey]map[*cancelRegistration]struct{}), revoked: make(map[grantKey]struct{}),
 		inflight: make(map[grantKey]int),
 	}
 	serverOptions := []grpcws.ServerOption{
+		grpcws.WithAllowedOrigins(cfg.AllowedOrigins...),
 		grpcws.WithServerMaxMessageBytes(cfg.MaxMessageBytes),
 		grpcws.WithMaxConcurrentStreams(cfg.MaxConcurrentStreams),
 		grpcws.WithMaxStreamQueueBytes(cfg.MaxStreamQueueBytes),
@@ -151,7 +185,13 @@ func New(cfg Config) (*Bridge, error) {
 	return bridge, nil
 }
 
-func (b *Bridge) deliveryCheck(ctx context.Context, _ *grpcws.StreamInfo) error {
+func (b *Bridge) deliveryCheck(ctx context.Context, info *grpcws.StreamInfo) (result error) {
+	// Delivery callbacks run outside net/http's recovery boundary.
+	defer func() {
+		if recover() != nil {
+			result = grpcws.NewStatus(grpcws.Unavailable, "authorization unavailable")
+		}
+	}()
 	p, ok := identity.From(ctx)
 	if !ok {
 		return grpcws.NewStatus(grpcws.Unauthenticated, "verified identity required")
@@ -163,7 +203,10 @@ func (b *Bridge) deliveryCheck(ctx context.Context, _ *grpcws.StreamInfo) error 
 	if revoked {
 		return grpcws.NewStatus(grpcws.PermissionDenied, "session revoked")
 	}
-	return nil
+	if b.recheck == nil {
+		return nil
+	}
+	return b.recheck(ctx, p, info.FullMethod).Err()
 }
 
 func (b *Bridge) admit(authorize Authorizer, allowed map[string]bool) grpcws.ProxyAdmission {
@@ -270,11 +313,22 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "subprotocol required", 400)
 		return
 	}
-	ctx, deadlineCancel := context.WithDeadline(r.Context(), p.ExpiresAt)
+	sessionCtx, deadlineCancel := context.WithDeadline(r.Context(), p.ExpiresAt)
 	defer deadlineCancel()
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(sessionCtx)
 	defer cancel()
-	registration := &cancelRegistration{cancel: cancel}
+	controller := http.NewResponseController(w)
+	registration := &cancelRegistration{active: true, terminate: func() {
+		cancel()
+		_ = r.Body.Close()
+		_ = controller.SetReadDeadline(time.Now())
+		_ = controller.SetWriteDeadline(time.Now())
+	}}
+	stopExpiry := context.AfterFunc(sessionCtx, registration.stop)
+	defer func() {
+		stopExpiry()
+		registration.close()
+	}()
 	b.mu.Lock()
 	if _, revoked := b.revoked[key]; revoked {
 		b.mu.Unlock()
@@ -314,17 +368,23 @@ func (b *Bridge) RevokeSession(grantID string, revision uint64) {
 	key := grantKey{id: grantID, revision: revision}
 	b.mu.Lock()
 	b.revoked[key] = struct{}{}
-	sockets := b.sockets[key]
-	cancels := b.cancels[key]
+	sockets := make([]*trackedConn, 0, len(b.sockets[key]))
+	for conn := range b.sockets[key] {
+		sockets = append(sockets, conn)
+	}
+	cancels := make([]*cancelRegistration, 0, len(b.cancels[key]))
+	for registration := range b.cancels[key] {
+		cancels = append(cancels, registration)
+	}
 	delete(b.sockets, key)
 	if b.inflight[key] == 0 {
 		delete(b.revoked, key)
 	}
 	b.mu.Unlock()
-	for registration := range cancels {
-		registration.cancel()
+	for _, registration := range cancels {
+		registration.stop()
 	}
-	for conn := range sockets {
+	for _, conn := range sockets {
 		_ = conn.Close()
 	}
 }
