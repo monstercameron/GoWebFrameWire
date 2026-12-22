@@ -104,6 +104,18 @@ observed 2.638 ms from revoke start to denial of the protected frame;
 observed 4.215 ms. These are functional test samples, not a latency
 distribution or proof of the five-second worst-case fleet target.
 
+`TestTwoInstancesRecoverFromDatabaseOutage` in
+`providers/sql/examples/feedcommit` exercises the recovery row with two
+in-process instances and real PostgreSQL behind a TCP proxy that drops every
+connection. The outage starts with a commit whose acknowledgement is lost, and
+a grant is revoked while it lasts. It checks readiness, event cursors, cache
+trust, revoked delivery and duplicate effects. CI uses a two-second outage; set
+`WIRE_OUTAGE=30s` for the length in the table. On 2026-12-21, three local
+30-second runs recovered in 1.004 to 1.013 s on PostgreSQL 17.12, on a
+contended developer machine. The instances were otherwise idle and shared one
+process, and PostgreSQL itself kept running, so this is not reference evidence
+and the row stays an unmeasured target.
+
 ## Results record
 
 For each run, attach: exact version tuple and artifact digests; workload
