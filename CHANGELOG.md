@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 (unreleased)
+## 0.4.0
 
 - Add `wire.Serve`, which binds HTTP/1.1, HTTP/2, h2c and optional HTTP/3 listeners, redirects plain HTTP while keeping probes, reloads certificate files and drains in a fixed order. The new `h3` and `acme` modules keep quic-go and autocert out of the root.
 - Nested `Wrap` calls of one `Server` admit and log a request once.
@@ -12,6 +12,9 @@
 - Add `tunnel.Config.Recheck` to check authorization again when a response is delivered.
 - Document that the tunnel's queue limits count each message's 5-byte gRPC header, so `MaxStreamQueueBytes` must be at least `MaxMessageBytes` + 5.
 - Add `tunnel.Config.CallTimeouts`, `StreamIdleTimeout` and `SocketIdleTimeout`. All are off by default. Before, a quiet call or socket stayed open until its session ended.
+- Add `wire.NewHTTPServer` and `ConfigureHTTPServerTimeouts` for apps that run their own `http.Server` with bounded headers, reads and idle connections.
+- With `WithRPCMetrics`, return a fixed error for a handler panic instead of panicking again.
+- Accept a `dependency.Policy` without a breaker, and return an error for a nil context. Both panicked before.
 - Test two instances through a PostgreSQL outage that begins with a lost commit acknowledgement: readiness, event cursors, cache trust, revocation and replay.
 - Test the loss of a worker process at its job lease, and render admission at the reference limits.
 
