@@ -2,7 +2,7 @@
 
 **Review date:** 2026-12-20  
 **Reviewed source:** `b67667ede5df0ba6d4752660584250772e8cf728`  
-**Current decision:** A08 PASS on 2026-12-21, see [the update](#update-2026-12-21-a08). C11 is still on hold.  
+**Current decision:** A08 PASS on 2026-12-21, see [the update](#update-2026-12-21-a08). C11 PASS on 2026-12-21, see [the update](#update-2026-12-21-c11).  
 **Decision on the review date:** HOLD both gates. The local evidence below is reproducible, but required predecessors remain open and C11's full production bridge acceptance is not covered by the available fixtures.
 
 ## A08 — architecture and reproducible build baseline
@@ -124,3 +124,32 @@ A05 asked for budgets to be set before testing, so passing it does not claim tha
 
 - Go 1.28 is a release candidate. #67 requires a stable toolchain and a rerun of the evidence.
 - Every performance value in `budgets.md` is an unmeasured target until #63 runs on the reference hardware.
+
+## Update 2026-12-21: C11
+
+**Decision: PASS.** All ten predecessors, #28 to #37, are closed as completed. The gap that held this gate, browser calls through the production `tunnel.Bridge`, is now covered by [`TestBridgeBrowser`](../../interop/ingress/bridge_browser_test.go).
+
+The path is a Wasm client in Chromium, the reference ingress, Wire's bridge and an independent grpc-go service over TLS HTTP/2. A native grpc-go client makes the same calls, and the results are compared.
+
+| Acceptance | Evidence |
+| --- | --- |
+| Four method modes, trailers and non-OK details | `bridge-run` compares browser and native results |
+| Metadata | `metadata` and `metadata-refused` |
+| Early data | `early-data`: the first bidi reply arrives before the browser closes its send side |
+| Permissions | `permissions`: refused calls open no backend connection |
+| Two CONNECT hops | Every upgrade on both hops must be an HTTP/2 Extended CONNECT |
+| HTTP/1-only success fails | `http1-fallback-fails` |
+| Slow-client isolation | `slow-reader`: a call completes beside an unread 4 MiB stream |
+| Backend restart, no duplicate effect | `restart`: the held call runs once, and the next call succeeds |
+| Revocation during a stream | `revoke-open-stream` |
+| No leaked worker | The goroutine count returns to its baseline |
+
+Run on Linux/arm64 with Go 1.28rc1, Node v22.24.0 and Playwright Chromium build 1217: `go test -race -count=3` passed in 173.5 s, from a clean clone. The module pins Wire commit `973cad6` and Werks v1.18.0 with no local replacement.
+
+Risks carried forward:
+
+- CI compiles this matrix but does not run it yet. Until the `passkeys-browser` job runs it, rerun it locally before a release.
+- The ingress is the reference one in this repository. A different proxy needs its own run.
+- The stalled stream fits within the bridge's buffers. `TestRoutedTunnelQueueBudgetsKeepFastCallsMoving` covers exhausting them natively, not in the browser.
+- Werks' typed client does not expose response headers, or trailers on a successful unary call, so those two are not compared.
+- Load and long soaks remain in #63.
