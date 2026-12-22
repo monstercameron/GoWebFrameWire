@@ -116,6 +116,17 @@ contended developer machine. The instances were otherwise idle and shared one
 process, and PostgreSQL itself kept running, so this is not reference evidence
 and the row stays an unmeasured target.
 
+`TestWorkerLossAtJobLease` in `providers/sql/pgjob` exercises the job lease row
+with real PostgreSQL and a separate worker process that renews at a third of
+the lease. The process is killed before its effect, killed between effect and
+acknowledgement, or suspended until another worker owns the job and then
+resumed. CI uses a three-second lease; set `WIRE_JOB_LEASE=30s` for the length
+in the table. `TestRenderEnvelopeSaturation` and `TestRenderEnvelopeLatency` in
+`render` run one server at the render admission limits. Werks follows a local
+redirect during SSR and admits its target, so only a redirect that leaves the
+site takes no render slot. These tests ran on a contended developer machine, not
+the reference, so all three rows stay unmeasured targets.
+
 ## Results record
 
 For each run, attach: exact version tuple and artifact digests; workload
