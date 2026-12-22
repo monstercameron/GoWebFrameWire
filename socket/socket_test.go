@@ -260,6 +260,9 @@ func TestExtendedConnectOverHTTP2(t *testing.T) {
 	server := httptest.NewUnstartedServer(app)
 	server.EnableHTTP2 = true
 	server.Config.HTTP2 = &http.HTTP2Config{EnableConnectProtocol: true}
+	// Host timeouts must not end a live socket before its session expires.
+	server.Config.ReadTimeout = 200 * time.Millisecond
+	server.Config.WriteTimeout = 200 * time.Millisecond
 	server.StartTLS()
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
@@ -297,6 +300,7 @@ func TestExtendedConnectOverHTTP2(t *testing.T) {
 	if response.StatusCode != http.StatusOK || response.ProtoMajor != 2 || response.Header.Get("Sec-WebSocket-Protocol") != "app.v1" {
 		t.Fatalf("Extended CONNECT response = status %d, proto %s, subprotocol %q", response.StatusCode, response.Proto, response.Header.Get("Sec-WebSocket-Protocol"))
 	}
+	time.Sleep(500 * time.Millisecond)
 	mask := [4]byte{1, 2, 3, 4}
 	payload := []byte("hello")
 	frame := []byte{0x81, 0x80 | byte(len(payload)), mask[0], mask[1], mask[2], mask[3]}

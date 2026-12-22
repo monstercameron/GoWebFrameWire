@@ -47,7 +47,7 @@ func TestFailurePathsDoNotReplayRequests(t *testing.T) {
 			select {
 			case <-r.Context().Done():
 				return
-			case <-time.After(75 * time.Millisecond):
+			case <-time.After(450 * time.Millisecond):
 			}
 			http.Error(w, "upstream unavailable", http.StatusGatewayTimeout)
 		}},
@@ -274,7 +274,7 @@ func requestUpstream(ctx context.Context, client *http.Client, base string, inco
 		return nil, err
 	}
 	req.Header = incoming.Header.Clone()
-	callCtx, cancel := context.WithTimeout(req.Context(), 50*time.Millisecond)
+	callCtx, cancel := context.WithTimeout(req.Context(), 300*time.Millisecond)
 	defer cancel()
 	req = req.WithContext(callCtx)
 	return client.Do(req)

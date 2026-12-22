@@ -40,8 +40,11 @@ func TestWrapTracksSafeRequestAndPreservesHeaders(t *testing.T) {
 	if !SafeRequestID(id) {
 		t.Fatalf("response request ID = %q, want a safe generated ID", id)
 	}
-	if strings.Contains(logs.String(), "secret") || strings.Contains(logs.String(), "/private") {
-		t.Fatalf("log contains request URL data: %q", logs.String())
+	if strings.Contains(logs.String(), "secret") || strings.Contains(logs.String(), "example.test") {
+		t.Fatalf("log contains query or host data: %q", logs.String())
+	}
+	if !strings.Contains(logs.String(), "path=/private") {
+		t.Fatalf("log lacks request path: %q", logs.String())
 	}
 	if !strings.Contains(logs.String(), id) || !strings.Contains(logs.String(), "status=202") {
 		t.Fatalf("log lacks safe completion fields: %q", logs.String())

@@ -489,6 +489,9 @@ func TestRevokeSessionClosesOnlyMatchingExtendedConnectTunnel(t *testing.T) {
 	}))
 	front.EnableHTTP2 = true
 	front.Config.HTTP2 = &http.HTTP2Config{EnableConnectProtocol: true}
+	// Host timeouts must not end a live tunnel before its session expires.
+	front.Config.ReadTimeout = 300 * time.Millisecond
+	front.Config.WriteTimeout = 300 * time.Millisecond
 	front.StartTLS()
 	t.Cleanup(front.Close)
 	t.Setenv("GODEBUG", "http2xconnect=1,x509usefallbackroots=1")
@@ -506,6 +509,7 @@ func TestRevokeSessionClosesOnlyMatchingExtendedConnectTunnel(t *testing.T) {
 		return client
 	}
 	grantA, grantB, grantShort := newClient("grant-a"), newClient("grant-b"), newClient("grant-short")
+	time.Sleep(600 * time.Millisecond)
 	waitMethod, err := grpcws.NewMethod("/test.Service/Wait", grpcws.UnaryMode, grpcws.StringCodec{}, grpcws.StringCodec{})
 	if err != nil {
 		t.Fatal(err)

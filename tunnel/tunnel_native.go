@@ -355,6 +355,14 @@ func (b *Bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx = context.WithValue(ctx, connectionKey{}, connectionID)
 	w = expiringWriter{ResponseWriter: trackingWriter{ResponseWriter: w, bridge: b, key: key}, expires: p.ExpiresAt}
+	if r.Method == http.MethodConnect {
+		// An HTTP/2 tunnel is one long request, so the host server's ReadTimeout
+		// and WriteTimeout would cut it off. The session expiry bounds it instead.
+		// Writers without deadline support keep the server's own limits.
+		rc := http.NewResponseController(w)
+		_ = rc.SetReadDeadline(p.ExpiresAt)
+		_ = rc.SetWriteDeadline(p.ExpiresAt)
+	}
 	b.proxy.ServeHTTP(w, r.WithContext(ctx))
 }
 
