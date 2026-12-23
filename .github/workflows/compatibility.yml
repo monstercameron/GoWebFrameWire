@@ -187,6 +187,16 @@ jobs:
           git -C werks apply --check ../wire/interop/feed/rehearsal/feedproof.patch
           git -C werks apply ../wire/interop/feed/rehearsal/feedproof.patch
           cp wire/interop/feed/rehearsal/testdata/rolling_test.go werks/scripts/downstream/feedproof/
+      - name: Fetch the previous release's fw
+        run: |
+          fw=github.com/monstercameron/GoWebFrameWerks/cmd/fw
+          previous="$(sed -n 's/.*previousWerks *= "\(.*\)"/\1/p' werks/scripts/downstream/feedproof/harness_test.go)"
+          cd "$RUNNER_TEMP"
+          if ! go mod download -x "$fw@$previous"; then
+            curl --silent --show-error --include "https://proxy.golang.org/github.com/monstercameron/!go!web!frame!werks/cmd/fw/@v/$previous.info"
+            exit 1
+          fi
+          go run "$fw@$previous" version
       - name: Run ${{ matrix.test }} with race-built servers
         working-directory: werks/scripts/downstream/feedproof
         env:
