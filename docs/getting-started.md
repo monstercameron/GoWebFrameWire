@@ -1,6 +1,6 @@
 # Getting started with Wire
 
-Wire v0.4.0 requires Go 1.28rc1 or a newer compatible Go 1.28 toolchain. Set
+Wire v0.5.0 requires Go 1.28rc1 or a newer compatible Go 1.28 toolchain. Set
 `GOTOOLCHAIN=auto` so Go can select the toolchain declared by the module. This
 example uses GoWebFrameWerks v1.18.0.
 
@@ -10,7 +10,7 @@ example uses GoWebFrameWerks v1.18.0.
 mkdir wire-app
 cd wire-app
 go mod init example.com/wire-app
-go get github.com/monstercameron/GoWebFrameWire/wire@v0.4.0
+go get github.com/monstercameron/GoWebFrameWire/wire@v0.5.0
 go get github.com/monstercameron/GoWebFrameWerks/rpc@v1.18.0
 ```
 
