@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0
+
+This release changes no Go API and needs no migration.
+
+- Rehearse a rolling update and a rollback on every pull request. Two instances change release under active writes, subscriptions and a delegated approval, with a lost reply, ended notifications, a killed instance and an expired client build.
+- Test three exact Werks and Widgets tuples, up to Werks v1.21.0 and Widgets v0.20.1. The Werks floor stays v1.18.0.
+- Run the released Werks feed template unmodified on two race-built instances, and refuse local replacements, mismatched versions, secrets, edited generated files and missing boot assets.
+- Require a changed exported signature to fail its consumer.
+- Correct the Werks floor and tested versions in the compatibility pages. The repository check now compares the floor with `go.mod`.
+- Add client build windows and replica failure to the deployment runbook.
+
 ## 0.4.0
 
 - Add `wire.Serve`, which binds HTTP/1.1, HTTP/2, h2c and optional HTTP/3 listeners, redirects plain HTTP while keeping probes, reloads certificate files and drains in a fixed order. The new `h3` and `acme` modules keep quic-go and autocert out of the root.

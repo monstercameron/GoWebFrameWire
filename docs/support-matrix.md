@@ -1,6 +1,6 @@
 # Support matrix
 
-This is the evidence available in this checkout. A passing unit test is not a deployment qualification. The repository remains experimental at v0.5.0. The performance targets are unmeasured ([#63](https://github.com/monstercameron/GoWebFrameWire/issues/63)) and the product gate is on hold ([#61](https://github.com/monstercameron/GoWebFrameWire/issues/61)).
+This is the evidence available in this checkout. A passing unit test is not a deployment qualification. The repository remains experimental. The performance targets are unmeasured ([#63](https://github.com/monstercameron/GoWebFrameWire/issues/63)) and the product gate is on hold ([#61](https://github.com/monstercameron/GoWebFrameWire/issues/61)).
 
 | Area | Supported claim | Evidence | Untested or limitation |
 | --- | --- | --- | --- |
@@ -15,6 +15,6 @@ This is the evidence available in this checkout. A passing unit test is not a de
 | HTTP/1.1 | HTTP/1.1 WebSocket Upgrade and hijacking paths have focused tests | [`TestChainHijackOverHTTP11`](../wire/chain_http_test.go#L175), [`TestTunnelSelectsSupportedProtocolFromOrderedOffers`](../tunnel/tunnel_native_test.go#L436) | External proxy behavior is untested. |
 | HTTP/2 | TLS test-server transport and response-controller behavior | [`TestChainResponseControllerFlushAndTrailersOverHTTP2`](../wire/chain_http_test.go#L90) | Deployment ingress and every intermediate hop are untested. |
 | HTTP/2 Extended CONNECT | Application socket test enables the protocol; Wire tunnel support is not release-qualified | [`TestExtendedConnectOverHTTP2`](../socket/socket_test.go#L243) | Go 1.28rc1 requires `GODEBUG=http2xconnect=1` in test peer; deployed proxies and end-to-end browser tunnel are untested. |
-| Module stability | All modules are experimental at v0.5.0; `github.com/monstercameron/GoWebFrameWire/wire` is the primary import path (the repository root holds no Go package), and optional adapters are separately versioned | [install instructions](../README.md#install), [module layout](module-layout.md) | No v1 stability guarantee. API, config, provider and wire-format changes may require migration. |
+| Module stability | All modules are experimental; `github.com/monstercameron/GoWebFrameWire/wire` is the primary import path (the repository root holds no Go package), and optional adapters are separately versioned | [install instructions](../README.md#install), [module layout](module-layout.md) | No v1 stability guarantee. API, config, provider and wire-format changes may require migration. |
 
 `root.yml` runs module vet, build, test and race checks, the SQL, passkey, S3 and MCP integration jobs, and the [compatibility workflow](../.github/workflows/compatibility.yml). That workflow tests exact version tuples, the generated feed, the previous Wasm client and the [rolling update and rollback rehearsal](../interop/feed/rehearsal/README.md). None of these jobs measures the performance targets.

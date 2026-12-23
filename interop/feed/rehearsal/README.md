@@ -30,13 +30,15 @@ git -C werks apply ../wire/interop/feed/rehearsal/feedproof.patch
 cp wire/interop/feed/rehearsal/testdata/rolling_test.go werks/scripts/downstream/feedproof/
 cd werks/scripts/downstream/feedproof
 export GOTOOLCHAIN=go1.28rc1 GOPRIVATE=github.com/monstercameron/GoWebFrameWire
-export FEEDPROOF_WIRE=v0.5.0 FEEDPROOF_RACE=1 FEEDPROOF_REQUIRE=1
+export FEEDPROOF_RACE=1 FEEDPROOF_REQUIRE=1
+export FEEDPROOF_WIRE="$(GOWORK=off go list -m -f '{{.Version}}' github.com/monstercameron/GoWebFrameWire@main)"
 export FEEDPROOF_CHROME=google-chrome FEEDPROOF_DSN='postgres://USER:PASSWORD@HOST/postgres'
 export REHEARSAL_ARTIFACT="$PWD/rehearsal.json"
 go test -count=1 -timeout=30m -v -run '^TestRollingRehearsal$' .
 ```
 
 `rehearsal.json` holds versions, build hashes, drains, ingress moves, write
-counts and per-phase results. `rehearsal-trace.json` holds the redacted requests
+counts and per-phase results. Its `werksCommit` says "with uncommitted changes"
+because the patch is applied to the checkout. `rehearsal-trace.json` holds the redacted requests
 and server logs. The test fails if either file contains a credential, a draft or
 a post.

@@ -89,6 +89,8 @@ type ingress struct {
 	preferred string
 	current   string
 	moves     []move
+	// blind delays failure detection, so that calls reach a dead instance.
+	blind bool
 }
 
 func (g *ingress) ready(i *instance) (bool, string) {
@@ -106,6 +108,9 @@ func (g *ingress) ready(i *instance) (bool, string) {
 func (g *ingress) check() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.blind {
+		return
+	}
 	order := slices.Clone(g.instances)
 	rank := func(i *instance) int {
 		switch i.name {
@@ -139,6 +144,12 @@ func (g *ingress) prefer(name string) {
 	g.preferred = name
 	g.mu.Unlock()
 	g.check()
+}
+
+func (g *ingress) setBlind(blind bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.blind = blind
 }
 
 func (g *ingress) add(i *instance) {
@@ -696,6 +707,7 @@ func (r *rehearsal) stepKill(t *testing.T) {
 	r.waitTunnel(page, victim.name)
 	r.waitWrites(t, 2)
 	r.ingress.prefer("")
+	r.ingress.setBlind(true)
 	if err := victim.cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
@@ -704,15 +716,25 @@ func (r *rehearsal) stepKill(t *testing.T) {
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	r.retireInstance(victim)
 	survivor := r.a
 	if victim == r.a {
 		survivor = r.b
 	}
-	r.ingress.check()
-	if got := r.ingress.now(); got != survivor.name {
-		t.Fatalf("ingress is on %s after the kill, want %s", got, survivor.name)
+	// The ingress still points at the dead instance, so a write must fail. The
+	// writer repeats it under the same post ID.
+	// fw:realtime the writer runs native client processes.
+	for end := time.Now().Add(20 * time.Second); r.retriesIn("4 ") == 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("no active write reached the dead instance")
+		}
 	}
+	r.ingress.setBlind(false)
+	r.ingress.check()
+	left := r.lastMove()
+	if left.From != victim.name || left.To != survivor.name || left.Reason != "unreachable" {
+		t.Fatalf("ingress move after the kill = %+v, want %s to %s because it is unreachable", left, victim.name, survivor.name)
+	}
+	r.retireInstance(victim)
 	r.waitWrites(t, 3)
 	r.waitTunnel(page, survivor.name)
 	r.caughtUp(t, "after the kill", r.oldTab, r.newTab, page)
