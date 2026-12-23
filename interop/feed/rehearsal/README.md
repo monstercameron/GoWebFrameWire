@@ -19,6 +19,9 @@ An ingress in the test polls `/readyz` and moves traffic away from an instance
 that stops being ready. A native client writes continuously, and a native
 subscriber and the browser tabs must receive every event once, in order.
 
+A [recorded run](../../../rollout/evidence/65-rolling-rehearsal.md) lists the exact
+versions, results and limits.
+
 ## Run it
 
 You need Linux, a C compiler for the race detector, Chrome and a PostgreSQL user
