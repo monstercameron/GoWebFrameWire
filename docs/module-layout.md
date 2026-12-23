@@ -7,11 +7,9 @@ github.com/monstercameron/GoWebFrameWire
 ```
 
 It targets Go 1.28. The root uses the standard library and the published
-GoWebFrameWerks v1.16.0 module for first-party contracts and routed tunnel
-budget, admission, completion and delivery-check options. Werks' RFC 8441
-server and proxy support is tested in
-[PR #148](https://github.com/monstercameron/GoWebFrameWerks/pull/148), separate
-from this released dependency pin. The native server
+GoWebFrameWerks v1.18.0 module for first-party contracts, HTTP/2 Extended
+CONNECT, and routed tunnel budget, admission, completion and delivery-check
+options. The native server
 imports Werks' handler, RPC and identity APIs. The portable HTTP chain uses
 only `net/http`. Keep third-party drivers, site tools and gRPC peers isolated.
 
@@ -21,9 +19,9 @@ Werks and Widgets requirements are owned by the site and do not change the
 root module's dependency graph. Go commands run from the root do not traverse
 the nested module; verify it from `site/` separately.
 
-The [console example](../examples/console/README.md) currently uses the public Wire commit `c6ca488`, Werks v1.14.2 and Widgets v0.15.3. Its own module keeps Widgets out of the core server. CI checks native and Wasm builds. The browser test runs separately with Playwright.
+The [console example](../examples/console/README.md) pins a published Wire commit, Werks v1.18.0 and Widgets v0.15.3 in its own `go.mod`. Its own module keeps Widgets out of the core server. CI checks native and Wasm builds. The browser test runs separately with Playwright.
 
-The optional [SQL module](../providers/sql/README.md) keeps each database driver in its own package. The current aligned root tuple for MCP, SQL and SQL MCP feed is Wire commit `b67667e` (`v0.1.0-draft.3.0.20261221021408-b67667ede5df`).
+The optional [SQL module](../providers/sql/README.md) keeps each database driver in its own package. MCP, SQL and the SQL MCP feed pin one Wire commit, and the repository check refuses a mixed tuple.
 
 The optional [MCP module](../mcp/README.md) uses the same Wire snapshot as SQL and isolates the official Go SDK from the root dependency graph.
 

@@ -1,11 +1,11 @@
 # API ownership and compatibility
 
-**Status: design proposal.** Wire has no supported release yet. Public names in
-[`api.md`](api.md) are proposed unless this page explicitly says otherwise.
-The root module was introduced under [A01](https://github.com/monstercameron/GoWebFrameWire/issues/7)
-with `wire.Chain` as its first small surface. No row below claims a release,
-tested Werks floor, or maintainer sign-off. The `v1.10.0` links elsewhere in
-the design are references to reviewed source, not a Wire compatibility promise.
+**Status: experimental.** Wire has published 0.x releases and makes no v1
+stability guarantee. The [support matrix](support-matrix.md) names the versions
+CI tests. The tables below record who owns each surface and the evidence it
+needs. "Proposed" in a row means the surface may still change, not that it is
+missing. The `v1.10.0` links elsewhere in the design are references to reviewed
+source, not a compatibility promise.
 
 ## Ownership and evidence
 
@@ -22,26 +22,30 @@ provider-neutral contracts; provider modules own their backend details.
 
 ## Exact upstream qualification
 
-Run the **Downstream compatibility** workflow with explicit Werks and Widgets
-tags or commit SHAs. It creates an isolated Go workspace from those checkouts,
-records their commit IDs and the resolved module graph, and fails unless both
-framework modules resolve to the requested checkout. It vets, builds and tests
-Wire's Go modules and builds and tests the production site against that tuple.
-The pull request matrix covers Widgets v0.15.3 and its development branch.
-Use the uploaded version tuple artifacts when recording a qualification
-result. A second job generates the Werks feed scaffold, applies its SQL file
-to disposable PostgreSQL, runs two authenticated server instances against the
-same database, posts from a native client, and checks cross-instance delivery
-from Chromium after SSR and Wasm hydration. The console browser probe also
-checks interrupted stream handling. Local single-process instructions live in
-the generated feed README; its in-memory mode is separate from the PostgreSQL
-lane.
+Every pull request runs the **Downstream compatibility** workflow on three exact
+tuples:
 
-The `v0.1.0-draft.3` tag provides `wire.Chain`. The development server uses
-Werks v1.16.0 for its routed-proxy admission, completion and delivery-check
-hooks. Real TLS/HTTP/2 Extended CONNECT server and proxy tests are covered by
-[Werks PR #148](https://github.com/monstercameron/GoWebFrameWerks/pull/148),
-separate from the released Wire dependency pin. The [contract fixtures](upstream-fixtures.md) distinguish
+| Lane | Werks | Widgets |
+| --- | --- | --- |
+| Floor | v1.18.0 | v0.15.3 |
+| Released | v1.21.0 | v0.20.1 |
+| Development | v1.21.0 | `main`, at the commit the run records |
+
+Dispatch the workflow with a Werks or Widgets tag or commit to qualify a release
+candidate. Each lane creates an isolated Go workspace from the checkouts,
+uploads their commit IDs and the resolved module graph, and fails unless both
+framework modules resolve to the requested checkout. It then vets, builds and
+tests Wire's Go modules and the production site. No lane requires the three
+projects to release together, and none falls back to a newer version.
+
+The feed jobs use published modules only. They run the
+[generated feed, the signature check, the previous Wasm client and the rolling
+rehearsal](../interop/feed/README.md) against the Wire commit under test.
+
+To move a lane, change its versions in the workflow, then update this table and
+the support matrix in the same pull request.
+
+The [contract fixtures](upstream-fixtures.md) distinguish
 tested hooks from integration work still required. The [native peer](../interop/native/)
 and [browser ingress](../interop/ingress/) test separate transport paths.
 Passing both does not establish end-to-end feed delivery.
@@ -79,28 +83,27 @@ server/API owner.
 ## Required Werks hooks
 
 These seven upstream issues are dependencies to verify, not evidence that a
-hook is implemented. The minimum Werks floor for Wire's currently integrated
-required profile is **v1.14.2**, the lowest release the MCP and SQL modules
-require. The root module requires v1.15.1, so a build that includes the root
-resolves to v1.15.1 by minimal version selection. This is a module compatibility floor, not proof that every hook
+hook is implemented. Every Wire module that uses Werks requires at least
+**v1.18.0**. This is a module compatibility floor, not proof that every hook
 below satisfies its full integration guarantee. Per-hook probe floors are
 listed where fixtures establish them; blocked guarantees remain blocked until
 the relevant release and real contract fixture pass. The upstream tracker is
 not itself a version pin.
 
-**Minimum Werks floor: `v1.14.2`.** The probe floors in
+**Minimum Werks floor: `v1.18.0`.** The repository check compares this line
+with the root `go.mod`. The probe floors in
 [`upstream-fixtures.md`](upstream-fixtures.md) are narrower historical
 baselines and do not lower the module floor.
 
 | Werks hook | Wire surface / owner | Minimum Wire profile floor | Required upstream evidence before unblocking |
 | --- | --- | --- | --- |
-| [#106](https://github.com/monstercameron/GoWebFrameWerks/issues/106) peer resolution (`app.ResolvePeer`) | Gateway and request identity; Werks owns hook, Wire owns adapter | Werks `v1.14.2` | Public contract for trusted proxy resolution; spoofed direct-peer, trusted/untrusted chain, address/origin consistency and preflight tests. |
-| [#107](https://github.com/monstercameron/GoWebFrameWerks/issues/107) binding/descriptor support | `rpc.Descriptor`, `Unary`, `NewBinding`, `Registry.Descriptor`, method bindings; Werks | Werks `v1.14.2` | Sealed typed descriptors and isolated binding snapshot; two registries from one shared contract retain independent handlers and metadata. |
-| [#108](https://github.com/monstercameron/GoWebFrameWerks/issues/108) form and upload descriptors | Form/action registry and upload paths under `WithRegistry`; Werks | Werks `v1.14.2` | Public descriptors resolve to the same typed action as JSON; form/upload registrations and ownership tested. |
-| [#109](https://github.com/monstercameron/GoWebFrameWerks/issues/109) admission timing / dispatch hook | `WithAdmission`, `Invoke`, form/upload and stream admission; Werks | Werks `v1.14.2` | Admission runs before body parse/spool and before stream headers; batch, SSR and local invocation share middleware; denial has no side effect. |
-| [#110](https://github.com/monstercameron/GoWebFrameWerks/issues/110) build retirement signal | Tunnel/client build compatibility and reload response; Werks | Werks `v1.14.2` | Versioned capability negotiation and a real old-client/new-server fixture; preserve ordinary preconditions and never replay writes. |
-| [#111](https://github.com/monstercameron/GoWebFrameWerks/issues/111) durable replay capability | `ReplayStore` integration; Werks owns hook, SQL provider/application own transaction | Werks `v1.14.2` | Atomic claim and result tied to application transaction; conflicting payload, winner crash and retry fixtures prove one logical commit. |
-| [#112](https://github.com/monstercameron/GoWebFrameWerks/issues/112) fragment rendering | `RenderFragment` and optional HTML enhancement; Werks owns renderer, Wire owns adapter | Werks `v1.14.2` | Public context-aware renderer with escaped nodes and CSS collection; no boot/persistence leakage, ownership/disposal and no-JS form tests. |
+| [#106](https://github.com/monstercameron/GoWebFrameWerks/issues/106) peer resolution (`app.ResolvePeer`) | Gateway and request identity; Werks owns hook, Wire owns adapter | Werks `v1.18.0` | Public contract for trusted proxy resolution; spoofed direct-peer, trusted/untrusted chain, address/origin consistency and preflight tests. |
+| [#107](https://github.com/monstercameron/GoWebFrameWerks/issues/107) binding/descriptor support | `rpc.Descriptor`, `Unary`, `NewBinding`, `Registry.Descriptor`, method bindings; Werks | Werks `v1.18.0` | Sealed typed descriptors and isolated binding snapshot; two registries from one shared contract retain independent handlers and metadata. |
+| [#108](https://github.com/monstercameron/GoWebFrameWerks/issues/108) form and upload descriptors | Form/action registry and upload paths under `WithRegistry`; Werks | Werks `v1.18.0` | Public descriptors resolve to the same typed action as JSON; form/upload registrations and ownership tested. |
+| [#109](https://github.com/monstercameron/GoWebFrameWerks/issues/109) admission timing / dispatch hook | `WithAdmission`, `Invoke`, form/upload and stream admission; Werks | Werks `v1.18.0` | Admission runs before body parse/spool and before stream headers; batch, SSR and local invocation share middleware; denial has no side effect. |
+| [#110](https://github.com/monstercameron/GoWebFrameWerks/issues/110) build retirement signal | Tunnel/client build compatibility and reload response; Werks | Werks `v1.18.0` | Versioned capability negotiation and a real old-client/new-server fixture; preserve ordinary preconditions and never replay writes. |
+| [#111](https://github.com/monstercameron/GoWebFrameWerks/issues/111) durable replay capability | `ReplayStore` integration; Werks owns hook, SQL provider/application own transaction | Werks `v1.18.0` | Atomic claim and result tied to application transaction; conflicting payload, winner crash and retry fixtures prove one logical commit. |
+| [#112](https://github.com/monstercameron/GoWebFrameWerks/issues/112) fragment rendering | `RenderFragment` and optional HTML enhancement; Werks owns renderer, Wire owns adapter | Werks `v1.18.0` | Public context-aware renderer with escaped nodes and CSS collection; no boot/persistence leakage, ownership/disposal and no-JS form tests. |
 
 Use the [Werks prerequisite inventory](v1.md#a-fix-werks-first) and
 [v1 acceptance plan](v1.md) when recording fixture results. Never raise the

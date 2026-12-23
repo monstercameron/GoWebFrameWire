@@ -145,3 +145,26 @@ func write(t *testing.T, path, content string) {
 		t.Fatal(err)
 	}
 }
+
+func TestCheckCompatibilityFloorsFollowsGoMod(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("docs/compatibility.md", "Maintainer: `monstercameron`\nMinimum Werks floor: `v1.18.0`\n| [#106] | [#107] | [#108] | [#109] | [#110] | [#111] | [#112]\n")
+	for _, tc := range []struct {
+		required string
+		ok       bool
+	}{{"v1.18.0", true}, {"v1.19.0", false}} {
+		write("go.mod", "module example.com/wire\n\nrequire github.com/monstercameron/GoWebFrameWerks "+tc.required+"\n")
+		if err := checkCompatibilityFloors(root); (err == nil) != tc.ok {
+			t.Errorf("checkCompatibilityFloors with go.mod at %s = %v, want ok %t", tc.required, err, tc.ok)
+		}
+	}
+}
