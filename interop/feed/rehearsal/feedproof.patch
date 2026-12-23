@@ -1,0 +1,524 @@
+diff --git a/scripts/downstream/feedproof/harness_test.go b/scripts/downstream/feedproof/harness_test.go
+index b03fc9b..b6ef72b 100644
+--- a/scripts/downstream/feedproof/harness_test.go
++++ b/scripts/downstream/feedproof/harness_test.go
+@@ -32,9 +32,10 @@ import (
+ )
+ 
+ const (
++	currentWerks   = "v1.21.0"
+ 	previousWerks  = "v1.19.0"
++	previousWire   = "v0.4.0"
+ 	widgetsVersion = "v0.15.3"
+-	wireVersion    = "v0.3.0"
+ 	grpcVersion    = "v1.85.0"
+ 	toolchain      = "go1.28rc1"
+ 
+@@ -92,7 +93,7 @@ func run(t *testing.T, dir string, env []string, name string, args ...string) st
+ 	return strings.TrimSpace(stdout.String())
+ }
+ 
+-type build struct{ server, feedctl, werks string }
++type build struct{ server, feedctl, werks, wire, dist, hash string }
+ 
+ type builds struct {
+ 	current, old build
+@@ -100,10 +101,15 @@ type builds struct {
+ }
+ 
+ // generate creates the feed with fw new in a clean directory, adds the
+-// testdata files and builds it twice: against this checkout, and against the
+-// previous Werks release for the deployment that the open tab comes from.
++// testdata files and builds it twice from published modules: the Wire version
++// under test with the current Werks release, and the previous Wire and Werks
++// releases for the deployment that the open tab comes from.
+ func generate(t *testing.T) builds {
+ 	t.Helper()
++	wireVersion := os.Getenv("FEEDPROOF_WIRE")
++	if wireVersion == "" {
++		t.Fatal("set FEEDPROOF_WIRE to the published Wire version under test")
++	}
+ 	root, err := filepath.Abs("../../..")
+ 	if err != nil {
+ 		t.Fatal(err)
+@@ -128,38 +134,44 @@ func generate(t *testing.T) builds {
+ 		if err := copyTree("testdata/app", app); err != nil {
+ 			t.Fatal(err)
+ 		}
+-		edit := []string{"mod", "edit", "-require=" + modWire + "/mcp@" + wireVersion, "-require=google.golang.org/grpc@" + grpcVersion}
+-		if variant == "current" {
+-			edit = append(edit, "-replace="+modWerks+"="+root)
+-		} else {
+-			// The template pins the release being made, which has no tag yet.
+-			edit = append(edit, "-require="+modWerks+"@"+previousWerks)
++		wantWire, wantWerks := wireVersion, currentWerks
++		if variant == "old" {
++			wantWire, wantWerks = previousWire, previousWerks
++		}
++		edit := []string{"mod", "edit", "-require=" + modWerks + "@" + wantWerks, "-require=google.golang.org/grpc@" + grpcVersion}
++		for _, module := range []string{modWire, modWire + "/mcp", modWire + "/providers/sql"} {
++			edit = append(edit, "-require="+module+"@"+wantWire)
+ 		}
+ 		run(t, app, nil, "go", edit...)
+ 		run(t, app, nil, "go", "mod", "tidy")
+ 
+ 		werks := run(t, app, nil, "go", "list", "-m", "-f", "{{.Version}}{{with .Replace}} => {{.Path}}{{end}}", modWerks)
+-		for module, want := range map[string]string{modWidgets: widgetsVersion, modWire: wireVersion, modWire + "/providers/sql": wireVersion, modWire + "/mcp": wireVersion} {
++		for module, want := range map[string]string{modWidgets: widgetsVersion, modWire: wantWire, modWire + "/providers/sql": wantWire, modWire + "/mcp": wantWire} {
+ 			got := run(t, app, nil, "go", "list", "-m", "-f", "{{.Version}}{{with .Replace}} replaced{{end}}", module)
+ 			if got != want {
+ 				t.Fatalf("%s resolved to %s, want published %s", module, got, want)
+ 			}
+-			out.versions[strings.TrimPrefix(module, "github.com/monstercameron/")] = got
++			if variant == "current" {
++				out.versions[strings.TrimPrefix(module, "github.com/monstercameron/")] = got
++			}
++		}
++		if werks != wantWerks {
++			t.Fatalf("%s build resolved Werks %q, want published %s", variant, werks, wantWerks)
+ 		}
+ 		if variant == "current" {
+-			if !strings.HasSuffix(werks, "=> "+root) {
+-				t.Fatalf("Werks resolved to %q, want this checkout", werks)
+-			}
+ 			run(t, app, nil, fw, "build")
+ 		} else {
+-			if werks != previousWerks {
+-				t.Fatalf("old build resolved Werks %q, want %s", werks, previousWerks)
+-			}
+ 			// The previous release's own fw builds the old client.
+ 			run(t, app, nil, "go", "run", modWerks+"/cmd/fw@"+previousWerks, "build")
+ 		}
+-		result := build{server: filepath.Join(dir, "server"), feedctl: filepath.Join(dir, "feedctl"), werks: werks}
+-		run(t, app, nil, "go", "build", "-o", result.server, "./cmd/server")
++		result := build{server: filepath.Join(dir, "server"), feedctl: filepath.Join(dir, "feedctl"), werks: werks, wire: wantWire, dist: filepath.Join(app, "dist")}
++		result.hash = buildHash(t, result.dist)
++		compile := []string{"build", "-o", result.server}
++		if variant == "current" && os.Getenv("FEEDPROOF_RACE") != "" {
++			compile = append(compile, "-race")
++			out.versions["serverRaceDetector"] = "on"
++		}
++		run(t, app, nil, "go", append(compile, "./cmd/server")...)
+ 		run(t, app, nil, "go", "build", "-o", result.feedctl, "./cmd/feedctl")
+ 		if variant == "current" {
+ 			out.current = result
+@@ -173,11 +185,26 @@ func generate(t *testing.T) builds {
+ 		commit += " with uncommitted changes"
+ 	}
+ 	out.versions["werksCommit"] = commit
+-	out.versions["werksOldClient"] = previousWerks
++	out.versions["GoWebFrameWerks"] = currentWerks
++	out.versions["werksOldClient"], out.versions["wireOldClient"] = previousWerks, previousWire
+ 	out.versions["grpc-go"] = grpcVersion
+ 	return out
+ }
+ 
++// buildHash is the identity of a client build, which the browser sends.
++func buildHash(t *testing.T, dist string) string {
++	t.Helper()
++	raw, err := os.ReadFile(filepath.Join(dist, "fw-manifest.json"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	var manifest struct{ BuildHash string }
++	if err := json.Unmarshal(raw, &manifest); err != nil || manifest.BuildHash == "" {
++		t.Fatalf("build hash in %s: %q %v", dist, manifest.BuildHash, err)
++	}
++	return manifest.BuildHash
++}
++
+ func copyTree(from, to string) error {
+ 	return filepath.WalkDir(from, func(path string, entry os.DirEntry, err error) error {
+ 		if err != nil {
+diff --git a/scripts/downstream/feedproof/testdata/app/cmd/server/grpc.go b/scripts/downstream/feedproof/testdata/app/cmd/server/grpc.go
+index fdc094b..626cbd7 100644
+--- a/scripts/downstream/feedproof/testdata/app/cmd/server/grpc.go
++++ b/scripts/downstream/feedproof/testdata/app/cmd/server/grpc.go
+@@ -11,6 +11,7 @@ import (
+ 	"strings"
+ 	"time"
+ 
++	"github.com/monstercameron/GoWebFrameWerks/rpc/grpcws"
+ 	"github.com/monstercameron/GoWebFrameWire/draft"
+ 	"github.com/monstercameron/GoWebFrameWire/identity"
+ 	"github.com/monstercameron/GoWebFrameWire/wire"
+@@ -23,8 +24,6 @@ import (
+ 	"app/shared"
+ )
+ 
+-var pollUnit = time.Millisecond
+-
+ type codec struct{}
+ 
+ func (codec) Marshal(v any) ([]byte, error)      { return json.Marshal(v) }
+@@ -51,6 +50,7 @@ type grpcService struct {
+ 	wire     *wire.Server
+ 	service  *Service
+ 	draining context.Context
++	builds   grpcws.BuildPolicy
+ }
+ 
+ type methodKey struct{}
+@@ -68,6 +68,17 @@ func (g grpcService) identify(ctx context.Context, method string) (context.Conte
+ 	if err != nil {
+ 		return nil, grpcError(err)
+ 	}
++	// Only the tunnel's callers are browser builds. A native client sends none.
++	if token := header.Get("Authorization"); g.builds != nil && strings.HasPrefix(token, "Bearer svc.") {
++		build := ""
++		if sent := md.Get(grpcws.MetadataFWBuild); len(sent) == 1 {
++			build = sent[0]
++		}
++		if current, retired := g.builds(ctx, build); retired {
++			_ = grpc.SetTrailer(ctx, metadata.Pairs(grpcws.MetadataFWReloadRequired, "1", grpcws.MetadataFWBuild, current))
++			return nil, status.Error(codes.FailedPrecondition, "client build is retired")
++		}
++	}
+ 	return verified, nil
+ }
+ 
+diff --git a/scripts/downstream/feedproof/testdata/app/cmd/server/main.go b/scripts/downstream/feedproof/testdata/app/cmd/server/main.go
+index 44807ed..64a7b6d 100644
+--- a/scripts/downstream/feedproof/testdata/app/cmd/server/main.go
++++ b/scripts/downstream/feedproof/testdata/app/cmd/server/main.go
+@@ -90,6 +90,19 @@ func run(ctx context.Context) error {
+ 	if err != nil {
+ 		return err
+ 	}
++	stopListening, err := service.listen(ctx, os.Getenv("FEED_DSN"))
++	if err != nil {
++		return err
++	}
++	defer stopListening()
++	window, err := newBuildWindow()
++	if err != nil {
++		return err
++	}
++	drainDelay, err := durationEnv("FEED_DRAIN_DELAY")
++	if err != nil {
++		return err
++	}
+ 	signIn, err := newSessions(pool)
+ 	if err != nil {
+ 		return err
+@@ -101,7 +114,7 @@ func run(ctx context.Context) error {
+ 	if err != nil {
+ 		return err
+ 	}
+-	grpcServer, err := newGRPC(grpcService{wire: serviceAuth, service: service, draining: draining}, cert, key)
++	grpcServer, err := newGRPC(grpcService{wire: serviceAuth, service: service, draining: draining, builds: window.policy}, cert, key)
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -124,6 +137,7 @@ func run(ctx context.Context) error {
+ 		}
+ 	}
+ 	web, err := wire.New(
++		wire.WithDrainDelay(drainDelay),
+ 		wire.WithAuthenticator(origin(), authenticator{pool: pool, sessions: signIn}),
+ 		wire.WithRegistry(shared.Registry),
+ 		wire.WithProcedure(shared.ReadFeed, func(ctx context.Context, in shared.FeedArgs) (shared.FeedPage, error) {
+@@ -174,6 +188,10 @@ func run(ctx context.Context) error {
+ 	}
+ 
+ 	options := append([]app.HandlerOption{app.WithAssets(assets.Dist()), app.WithHealthChecks("/healthz", "/readyz"), app.WithSSRMode(app.SSRBuffered)}, web.HealthOptions()...)
++	if dir := os.Getenv("FEED_PREVIOUS_DIST"); dir != "" {
++		// A tab from the adjacent build still loads its own hashed assets.
++		options = append(options, app.WithPreviousAssets(os.DirFS(dir)))
++	}
+ 	pages := ui.NewApp(web.SSROptions()...).Handler(options...)
+ 	mux := http.NewServeMux()
+ 	mux.HandleFunc("GET /login", func(w http.ResponseWriter, _ *http.Request) {
+@@ -197,7 +215,13 @@ func run(ctx context.Context) error {
+ 	root := http.NewServeMux()
+ 	root.Handle("/mcp", toolHandler)
+ 	root.Handle("/.well-known/oauth-protected-resource/mcp", toolHandler)
+-	root.Handle("/", web.Wrap(mux))
++	wrapped := web.Wrap(mux)
++	procedures, err := window.wrap(wrapped)
++	if err != nil {
++		return err
++	}
++	root.Handle("/_fw/rpc/", procedures)
++	root.Handle("/", wrapped)
+ 
+ 	srv := &http.Server{Handler: root, ReadHeaderTimeout: 10 * time.Second, HTTP2: &http.HTTP2Config{EnableConnectProtocol: true}}
+ 	listener, err := net.Listen("tcp", listenAddr("ADDR"))
+@@ -235,8 +259,12 @@ func run(ctx context.Context) error {
+ 
+ 	deadline, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+ 	defer cancel()
+-	// Subscriptions end first so that subscribers move on. Wire then withdraws
+-	// readiness, finishes admitted requests and closes the tunnel.
++	// Wire withdraws readiness and keeps serving for the drain delay, so the
++	// ingress moves new work away first. Subscriptions then end so that
++	// subscribers move on, and Shutdown finishes admitted requests.
++	if err := web.BeginDrain(deadline); err != nil {
++		return fmt.Errorf("begin drain: %w", err)
++	}
+ 	drainStreams()
+ 	close(jobsDrain)
+ 	for _, step := range []func(context.Context) error{web.Shutdown, tools.Shutdown, serviceAuth.Shutdown, srv.Shutdown, admin.Shutdown} {
+@@ -248,6 +276,7 @@ func run(ctx context.Context) error {
+ 	if err := <-jobsDone; err != nil {
+ 		return err
+ 	}
++	stopListening()
+ 	if err := pool.Close(); err != nil {
+ 		return err
+ 	}
+diff --git a/scripts/downstream/feedproof/testdata/app/cmd/server/rollout.go b/scripts/downstream/feedproof/testdata/app/cmd/server/rollout.go
+new file mode 100644
+index 0000000..5f38697
+--- /dev/null
++++ b/scripts/downstream/feedproof/testdata/app/cmd/server/rollout.go
+@@ -0,0 +1,139 @@
++//go:build !js || !wasm
++
++package main
++
++import (
++	"context"
++	"fmt"
++	"net/http"
++	"os"
++	"strings"
++	"sync"
++	"time"
++
++	"github.com/jackc/pgx/v5"
++	"github.com/monstercameron/GoWebFrameWerks/rpc/grpcws"
++	"github.com/monstercameron/GoWebFrameWire/providers/sql/pgevent"
++	"github.com/monstercameron/GoWebFrameWire/rollout"
++)
++
++// buildWindow applies rollout.Window to the browser's calls. Without
++// FEED_BUILD every client build is accepted.
++type buildWindow struct {
++	policy grpcws.BuildPolicy
++	window *rollout.Window
++}
++
++func newBuildWindow() (buildWindow, error) {
++	current := os.Getenv("FEED_BUILD")
++	if current == "" {
++		return buildWindow{}, nil
++	}
++	ends, err := time.Parse(time.RFC3339, os.Getenv("FEED_GRACE_END"))
++	if err != nil {
++		return buildWindow{}, err
++	}
++	window, err := rollout.New(current, ends, strings.Split(os.Getenv("FEED_TOLERATED"), ",")...)
++	if err != nil {
++		return buildWindow{}, err
++	}
++	return buildWindow{policy: window.TunnelPolicy(nil), window: &window}, nil
++}
++
++func (b buildWindow) wrap(next http.Handler) (http.Handler, error) {
++	if b.window == nil {
++		return next, nil
++	}
++	return b.window.Wrap(next, nil)
++}
++
++func durationEnv(name string) (time.Duration, error) {
++	if raw := os.Getenv(name); raw != "" {
++		return time.ParseDuration(raw)
++	}
++	return 0, nil
++}
++
++// wakes hands one PostgreSQL notification to every subscription. A lost
++// notification only delays a subscriber until its next poll.
++type wakes struct {
++	mu      sync.Mutex
++	waiting map[chan struct{}]struct{}
++	every   time.Duration
++}
++
++func (w *wakes) join() (<-chan struct{}, func()) {
++	ch := make(chan struct{}, 1)
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	if w.waiting == nil {
++		w.waiting = map[chan struct{}]struct{}{}
++	}
++	w.waiting[ch] = struct{}{}
++	return ch, func() {
++		w.mu.Lock()
++		defer w.mu.Unlock()
++		delete(w.waiting, ch)
++	}
++}
++
++func (w *wakes) all() {
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	for ch := range w.waiting {
++		select {
++		case ch <- struct{}{}:
++		default:
++		}
++	}
++}
++
++func (w *wakes) poll() time.Duration {
++	if w.every > 0 {
++		return w.every
++	}
++	return 100 * time.Millisecond
++}
++
++// listen wakes subscriptions from PostgreSQL notifications when FEED_POLL sets
++// a slower poll. The returned stop is safe to call twice.
++func (s *Service) listen(ctx context.Context, dsn string) (func(), error) {
++	poll, err := durationEnv("FEED_POLL")
++	if err != nil || poll == 0 {
++		return func() {}, err
++	}
++	s.wakes.every = poll
++	conn, err := pgx.Connect(ctx, dsn)
++	if err != nil {
++		return nil, err
++	}
++	listening, cancel := context.WithCancel(context.Background())
++	wake, failed, err := pgevent.Listen(listening, conn)
++	if err != nil {
++		cancel()
++		_ = conn.Close(ctx)
++		return nil, err
++	}
++	done := make(chan struct{})
++	go func() {
++		defer close(done)
++		first := true
++		for range wake {
++			if first {
++				fmt.Println("WAKE received")
++				first = false
++			}
++			s.wakes.all()
++		}
++		if err := <-failed; err != nil {
++			fmt.Println("WAKE lost, polling only")
++		}
++	}()
++	return sync.OnceFunc(func() {
++		cancel()
++		<-done
++		closing, stop := context.WithTimeout(context.Background(), time.Second)
++		defer stop()
++		_ = conn.Close(closing)
++	}), nil
++}
+diff --git a/scripts/downstream/feedproof/testdata/app/cmd/server/service.go b/scripts/downstream/feedproof/testdata/app/cmd/server/service.go
+index d89f4d8..80079db 100644
+--- a/scripts/downstream/feedproof/testdata/app/cmd/server/service.go
++++ b/scripts/downstream/feedproof/testdata/app/cmd/server/service.go
+@@ -26,6 +26,7 @@ type postEvent struct {
+ type Service struct {
+ 	pool  *sql.DB
+ 	topic *pgevent.Topic[postEvent]
++	wakes wakes
+ }
+ 
+ func newService(pool *sql.DB) (*Service, error) {
+@@ -133,11 +134,13 @@ func (s *Service) Watch(ctx context.Context, in shared.WatchArgs, send func(shar
+ 	if err != nil {
+ 		return err
+ 	}
++	wake, forget := s.wakes.join()
++	defer forget()
+ 	return pgevent.Subscribe(ctx, s.topic, p.Tenant+"/"+in.FeedID, in.After, func(ctx context.Context, event pgevent.Event[postEvent]) error {
+ 		post, err := s.post(ctx, p.Tenant, event)
+ 		if err != nil {
+ 			return err
+ 		}
+ 		return send(post)
+-	}, nil, 100*pollUnit)
++	}, wake, s.wakes.poll())
+ }
+diff --git a/scripts/downstream/feedproof/testdata/app/ui/app.go b/scripts/downstream/feedproof/testdata/app/ui/app.go
+index 5b9d877..dcc5400 100644
+--- a/scripts/downstream/feedproof/testdata/app/ui/app.go
++++ b/scripts/downstream/feedproof/testdata/app/ui/app.go
+@@ -71,6 +71,8 @@ func feedView(ctx context.Context, id string) h.Node {
+ 			},
+ 		}),
+ 		text("connection", s.connection),
++		h.P(h.ID("retired"), h.Role("alert"), h.Text(func(t *rx.Track) string { return s.retired.Get(t) })),
++		button("reload", "Reload", s.reload),
+ 		text("sequences", s.sequences),
+ 		h.Pre(h.ID("live"), h.Text(func(t *rx.Track) string { return s.live.Get(t) })),
+ 	)
+diff --git a/scripts/downstream/feedproof/testdata/app/ui/session_native.go b/scripts/downstream/feedproof/testdata/app/ui/session_native.go
+index e6de33c..44014fb 100644
+--- a/scripts/downstream/feedproof/testdata/app/ui/session_native.go
++++ b/scripts/downstream/feedproof/testdata/app/ui/session_native.go
+@@ -12,12 +12,13 @@ import (
+ type session struct {
+ 	draft                                             *rx.Signal[string]
+ 	suggestion, reviewed, connection, sequences, live *rx.Signal[string]
++	retired                                           *rx.Signal[string]
+ }
+ 
+ func newSession(context.Context, string) *session {
+ 	return &session{
+ 		draft: rx.New(""), suggestion: rx.New(""), reviewed: rx.New(""),
+-		connection: rx.New("offline"), sequences: rx.New(""), live: rx.New(""),
++		connection: rx.New("offline"), sequences: rx.New(""), live: rx.New(""), retired: rx.New(""),
+ 	}
+ }
+ 
+@@ -27,3 +28,4 @@ func (*session) apply()      {}
+ func (*session) undo()       {}
+ func (*session) review()     {}
+ func (*session) publish()    {}
++func (*session) reload()     {}
+diff --git a/scripts/downstream/feedproof/testdata/app/ui/session_wasm.go b/scripts/downstream/feedproof/testdata/app/ui/session_wasm.go
+index ca34776..b5e8596 100644
+--- a/scripts/downstream/feedproof/testdata/app/ui/session_wasm.go
++++ b/scripts/downstream/feedproof/testdata/app/ui/session_wasm.go
+@@ -22,6 +22,7 @@ import (
+ type session struct {
+ 	draft                                             *rx.Signal[string]
+ 	suggestion, reviewed, connection, sequences, live *rx.Signal[string]
++	retired                                           *rx.Signal[string]
+ 
+ 	ctx      context.Context
+ 	feed     string
+@@ -34,7 +35,7 @@ type session struct {
+ func newSession(ctx context.Context, feed string) *session {
+ 	s := &session{
+ 		draft: rx.New(""), suggestion: rx.New(""), reviewed: rx.New(""),
+-		connection: rx.New("offline"), sequences: rx.New(""), live: rx.New(""),
++		connection: rx.New("offline"), sequences: rx.New(""), live: rx.New(""), retired: rx.New(""),
+ 		ctx: ctx, feed: feed, editor: draftreview.New(ctx, draftreview.Fields{}),
+ 	}
+ 	s.editor.LoadSaved(0, draftreview.Fields{})
+@@ -48,7 +49,14 @@ func (s *session) follow(ctx context.Context) {
+ 	location := js.Global().Get("location")
+ 	url := "wss://" + location.Get("host").String() + "/_fw/grpc-ws"
+ 	for ctx.Err() == nil {
+-		if err := s.subscribe(ctx, url); err != nil {
++		err := s.subscribe(ctx, url)
++		if old := (*grpcws.ReloadRequiredError)(nil); errors.As(err, &old) {
++			// Dialing again cannot help, and the unsent draft must survive.
++			s.connection.Set("retired")
++			s.retired.Set("This build is retired. Copy your draft, then reload.")
++			return
++		}
++		if err != nil {
+ 			s.connection.Set("reconnecting")
+ 		}
+ 		select {
+@@ -92,6 +100,8 @@ func (s *session) subscribe(ctx context.Context, url string) error {
+ 	}
+ }
+ 
++func (s *session) reload() { js.Global().Get("location").Call("reload") }
++
+ func (s *session) show() { s.draft.Set(s.editor.Fields().Body) }
+ 
+ func (s *session) edit(value string) {

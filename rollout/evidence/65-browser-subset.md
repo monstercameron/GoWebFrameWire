@@ -44,5 +44,5 @@ go -C interop/ingress test -count=1 -timeout=110s -v -run '^TestBrowser$' .
 This fixture uses one ingress and a probe backend. It does not run two Wire
 instances, durable/shared feed state, build expiry, lost-response idempotency,
 failed-replica withdrawal, missed-notification recovery, compatible rollback,
-or the retirement prompt. Those #65 acceptance items remain open pending the
-generated feed and its prerequisites.
+or the retirement prompt. The later
+[rolling rehearsal](65-rolling-rehearsal.md) covers those items.

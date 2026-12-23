@@ -19,7 +19,7 @@ async function run() {
     await signIn(serverRendered, instanceA);
     const staticPage = await serverRendered.newPage();
     await staticPage.goto(instanceA, { waitUntil: "domcontentloaded" });
-    await staticPage.getByText("native post on A", { exact: true }).waitFor();
+    await staticPage.getByText("native post on A", { exact: true }).first().waitFor();
     await serverRendered.close();
 
     const context = await browser.newContext();
@@ -28,12 +28,12 @@ async function run() {
     const pageErrors = [];
     page.on("pageerror", error => pageErrors.push(error.message));
     await page.goto(instanceA, { waitUntil: "domcontentloaded" });
-    await page.getByText("native post on A", { exact: true }).waitFor();
+    await page.getByText("native post on A", { exact: true }).first().waitFor();
     await page.getByLabel("Post", { exact: true }).fill("browser post on A");
     await page.getByRole("button", { name: "Publish", exact: true }).click();
-    await page.getByText("browser post on A", { exact: true }).waitFor();
+    await page.getByText("browser post on A", { exact: true }).first().waitFor();
     await page.goto(instanceB, { waitUntil: "domcontentloaded" });
-    await page.getByText("browser post on A", { exact: true }).waitFor();
+    await page.getByText("browser post on A", { exact: true }).first().waitFor();
     assert.deepEqual(pageErrors, []);
     console.log("Chromium passed SSR, Wasm hydration, authenticated form submission, and cross-instance feed read");
   } finally {

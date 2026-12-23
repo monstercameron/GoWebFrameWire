@@ -229,8 +229,13 @@ func checkCompatibilityFloors(root string) error {
 		}
 		return err
 	}
+	goMod, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return err
+	}
+	floor := requiredVersion(string(goMod), "github.com/monstercameron/GoWebFrameWerks")
 	text := string(content)
-	for _, required := range []string{"Maintainer: `monstercameron`", "Minimum Werks floor: `v1.14.2`", "| [#106]", "| [#107]", "| [#108]", "| [#109]", "| [#110]", "| [#111]", "| [#112]"} {
+	for _, required := range []string{"Maintainer: `monstercameron`", "Minimum Werks floor: `" + floor + "`", "| [#106]", "| [#107]", "| [#108]", "| [#109]", "| [#110]", "| [#111]", "| [#112]"} {
 		if !strings.Contains(text, required) {
 			return fmt.Errorf("docs/compatibility.md: missing checked compatibility record %q", required)
 		}

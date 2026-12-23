@@ -116,8 +116,8 @@ A05 asked for budgets to be set before testing, so passing it does not claim tha
 
 | Upstream | Consuming issue |
 | --- | --- |
-| Werks [#95](https://github.com/monstercameron/GoWebFrameWerks/issues/95), generated feed | #60, then #61, #65 and #66 |
-| Werks [#96](https://github.com/monstercameron/GoWebFrameWerks/issues/96), exact-version release checks | #62 |
+| Werks [#95](https://github.com/monstercameron/GoWebFrameWerks/issues/95), generated feed (closed in v1.20.0) | #60, then #61 and #66: the template still has no MCP endpoint and no worker |
+| Werks [#96](https://github.com/monstercameron/GoWebFrameWerks/issues/96), exact-version release checks (closed in v1.20.0) | None; Wire runs its own in #62 |
 | Werks [PR #152](https://github.com/monstercameron/GoWebFrameWerks/pull/152), deferred replay responses | #79 |
 
 ### Risks carried forward

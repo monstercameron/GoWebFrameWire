@@ -1,0 +1,173 @@
+{
+  "versions": {
+    "GoWebFrameWerks": "v1.21.0",
+    "GoWebFrameWidgets": "v0.15.3",
+    "GoWebFrameWire": "v0.4.1-0.20261223031502-40fcf901c206",
+    "GoWebFrameWire/mcp": "v0.4.1-0.20261223031502-40fcf901c206",
+    "GoWebFrameWire/providers/sql": "v0.4.1-0.20261223031502-40fcf901c206",
+    "chrome": "Chrome/159.0.8154.58",
+    "go": "go1.28rc1",
+    "grpc-go": "v1.85.0",
+    "postgresql": "17.12 (Debian 17.12-1.pgdg13+1)",
+    "serverRaceDetector": "on",
+    "werksCommit": "5ff26f998fe1283dfad7848278b3abe4e3780c08 with uncommitted changes",
+    "werksOldClient": "v1.19.0",
+    "wireOldClient": "v0.4.0"
+  },
+  "clientBuilds": {
+    "new": "5f1f75aaadf2",
+    "old": "3f1c0393d070"
+  },
+  "drains": [
+    {
+      "instance": "A-old",
+      "withdrawnAfterMillis": 47,
+      "exitedAfterMillis": 1024
+    },
+    {
+      "instance": "B-old",
+      "withdrawnAfterMillis": 22,
+      "exitedAfterMillis": 1025
+    },
+    {
+      "instance": "A-new",
+      "withdrawnAfterMillis": 10,
+      "exitedAfterMillis": 2029
+    },
+    {
+      "instance": "B-new",
+      "withdrawnAfterMillis": 24,
+      "exitedAfterMillis": 2029
+    },
+    {
+      "instance": "A-back",
+      "withdrawnAfterMillis": 28,
+      "exitedAfterMillis": 1025
+    },
+    {
+      "instance": "C-back",
+      "withdrawnAfterMillis": 48,
+      "exitedAfterMillis": 1022
+    }
+  ],
+  "ingressMoves": [
+    {
+      "atMillis": 47,
+      "from": "",
+      "to": "A-old",
+      "reason": "preferred"
+    },
+    {
+      "atMillis": 8551,
+      "from": "A-old",
+      "to": "B-old",
+      "reason": "readyz 503"
+    },
+    {
+      "atMillis": 10205,
+      "from": "B-old",
+      "to": "A-new",
+      "reason": "readyz 503"
+    },
+    {
+      "atMillis": 12553,
+      "from": "A-new",
+      "to": "B-new",
+      "reason": "preferred"
+    },
+    {
+      "atMillis": 13086,
+      "from": "B-new",
+      "to": "A-new",
+      "reason": "preferred"
+    },
+    {
+      "atMillis": 13304,
+      "from": "A-new",
+      "to": "B-new",
+      "reason": "readyz 503"
+    },
+    {
+      "atMillis": 15603,
+      "from": "B-new",
+      "to": "A-back",
+      "reason": "readyz 503"
+    },
+    {
+      "atMillis": 19729,
+      "from": "A-back",
+      "to": "B-back",
+      "reason": "preferred"
+    },
+    {
+      "atMillis": 20427,
+      "from": "B-back",
+      "to": "A-back",
+      "reason": "unreachable"
+    },
+    {
+      "atMillis": 81701,
+      "from": "A-back",
+      "to": "C-back",
+      "reason": "readyz 503"
+    },
+    {
+      "atMillis": 82955,
+      "from": "C-back",
+      "to": "A-final",
+      "reason": "readyz 503"
+    },
+    {
+      "atMillis": 89704,
+      "from": "A-final",
+      "to": "B-final",
+      "reason": "readyz 503"
+    }
+  ],
+  "activeWrites": {
+    "published": 734,
+    "retriesPerPhase": {
+      "4 kill one replica": 1
+    }
+  },
+  "phases": {
+    "killedReplica": {
+      "heldJob": true,
+      "jobRecoveredAfterMillis": 60073,
+      "leaseGeneration": 2,
+      "signal": "SIGKILL",
+      "summaries": 1,
+      "writeRetries": 1
+    },
+    "missedNotifications": {
+      "fallbackPoll": "2s",
+      "listenersEnded": 2,
+      "missedEvents": 0
+    },
+    "retirement": {
+      "draftKeptUntilReload": true,
+      "draftPosted": 0,
+      "httpStatusForRetiredBuild": 426,
+      "prompt": "This build is retired. Copy your draft, then reload.",
+      "tunnelsAfterPrompt": 0
+    },
+    "rollForward": {
+      "approvalPreparedOn": "A-old",
+      "approvedOn": "B-old",
+      "effects": "1 post, 1 event, 1 job",
+      "oldAssetsServedByNewRelease": true,
+      "replyLostOn": "A-new",
+      "retriedOn": "B-new"
+    },
+    "rollback": {
+      "approvalReplayed": "stored result",
+      "schemaChanged": false,
+      "tabsReloaded": 0
+    },
+    "teardown": {
+      "dataRaces": 0,
+      "maxGoroutinesAtExit": 2,
+      "workingDatabaseSessions": 0
+    }
+  }
+}
