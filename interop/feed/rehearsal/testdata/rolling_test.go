@@ -233,10 +233,20 @@ func (w *writer) count() int {
 	return len(w.published)
 }
 
-// TestRollingRehearsal is Wire's release rehearsal for issue 65. Its subtests
-// share one deployment and run in order.
+// TestRollingRehearsal is Wire's release rehearsal for issue 65. The steps
+// share one deployment and run in order. They are not subtests because the
+// harness stops a server when the test that started it ends.
 func TestRollingRehearsal(t *testing.T) {
 	r := newRehearsal(t)
+	t.Cleanup(func() {
+		if t.Failed() {
+			r.stopWriter()
+			t.Logf("last failed write: %s", r.writer.last)
+			r.ingress.mu.Lock()
+			defer r.ingress.mu.Unlock()
+			t.Logf("ingress moves: %+v", r.ingress.moves)
+		}
+	})
 	for _, step := range []struct {
 		name string
 		run  func(*testing.T)
@@ -248,22 +258,14 @@ func TestRollingRehearsal(t *testing.T) {
 		{"5 retire the old build", r.stepRetire},
 		{"6 account for every write and worker", r.stepAccount},
 	} {
-		ok := t.Run(step.name, func(t *testing.T) {
-			for _, page := range []*tab{r.oldTab, r.newTab} {
-				if page != nil {
-					page.t = t
-				}
-			}
-			r.writer.phase.Store(step.name)
-			step.run(t)
-		})
-		if !ok {
-			r.writer.mu.Lock()
-			t.Logf("last failed write: %s", r.writer.last)
-			r.writer.mu.Unlock()
-			t.Logf("ingress moves: %+v", r.ingress.moves)
-			t.Fatal("a step failed; the later steps depend on it")
+		r.writer.phase.Store(step.name)
+		began := time.Now()
+		t.Logf("step %s", step.name)
+		step.run(t)
+		if t.Failed() {
+			t.Fatalf("step %s failed; the later steps depend on it", step.name)
 		}
+		t.Logf("step %s passed in %v", step.name, time.Since(began).Round(time.Millisecond))
 	}
 	r.save(t)
 }
