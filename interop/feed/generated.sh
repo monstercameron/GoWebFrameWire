@@ -30,7 +30,7 @@ accept() {
   if grep -rIlE --exclude-dir=dist '(postgres(ql)?|mysql)://[^[:space:]"@/]+:[^[:space:]"@]+@|BEGIN [A-Z ]*PRIVATE KEY|(AKIA|ghp_|github_pat_|sk-)[A-Za-z0-9_-]{16,}' "$dir"; then
     echo "checked-in secret"; return 1
   fi
-  if ! (cd "$dir" && "$GOBIN/fw" generate) | grep -q '^generated: 0 written, 0 removed'; then
+  if ! (cd "$dir" && "$GOBIN/fw" generate 2>&1) | grep -q '^generated: 0 written, 0 removed'; then
     echo "scaffold drift"; return 1
   fi
   if [ ! -s "$dir/dist/fw-manifest.json" ]; then
