@@ -133,7 +133,7 @@ jobs:
           version="$(go list -m -f '{{.Version}}' "github.com/monstercameron/GoWebFrameWire@$WIRE_SHA")"
           echo "WIRE_VERSION=$version" >> "$GITHUB_ENV"
           echo "Wire $version" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - name: Install Playwright Chromium

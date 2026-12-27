@@ -18,7 +18,7 @@ jobs:
         with:
           go-version: '1.27.x'
           cache: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Install Playwright and Chromium
@@ -162,7 +162,7 @@ jobs:
             go -C "$dir" test -count=1 ./...
             go -C "$dir" test -race -count=1 ./...
           done < "$RUNNER_TEMP/wire-modules.tsv"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Run official MCP conformance at the protected TLS ingress
