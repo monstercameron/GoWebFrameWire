@@ -70,7 +70,7 @@ jobs:
         env:
           GOTOOLCHAIN: go1.28rc1
         run: go run ./internal/loadref/cmd
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: wire-reference-budgets-${{ github.run_id }}
